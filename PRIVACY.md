@@ -15,6 +15,10 @@
 
 Platform requests go to the corresponding social-media site or its media infrastructure. The extension modifies selected Instagram request headers for profile metadata. The user can disable the auto-liker, stop a moderation job, cancel supported media operations and manage viewer-site permissions. An already dispatched action cannot always be undone. Website access can be revoked in Firefox. Removing the extension may delete its stored configuration; platform-side blocks or likes remain on the platform.
 
+## Private browsing
+
+The release candidate explicitly declares `incognito: not_allowed` in its manifest. Private-window execution is disabled because isolation of shared extension storage has not been verified. This is a release scope limitation, not a claim that the extension supports private browsing safely.
+
 ## Release verification still required
 
 Audit all network requests, session/account identity changes, private-window storage, synchronization, media processing and third-party code. Check the actual platform terms and obtain appropriate user consent for authenticated/background transmissions. The current manifest declaration of no data collection/transmission must not be assumed correct. No developer-operated analytics service has been identified in the reviewed paths, but a complete audit is not yet available.
