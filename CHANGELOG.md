@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.9.20 (release candidate)
+
+- Remove unsupported Manifest V2 script-injection fallback; retain the supported MV3 repair path.
+- Add Mozilla lint and temporary native Firefox installation/popup/storage smoke tests.
+
+Full feature validation and signing remain outstanding.
+
 ## 2.9.19 (release candidate)
 
 - Request host permissions directly from the user-action handler and fail closed if Firefox's permissions API is unavailable.
