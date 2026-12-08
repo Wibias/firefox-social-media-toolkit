@@ -127,3 +127,28 @@ test("TikTok discovery also rejects lookalike domains", async () => {
   ]);
   assert.equal((await ctx.findOpenSiteTab(["tiktok.com"]))?.id, 2);
 });
+
+test("X login failure cannot trigger a background request using another account", async () => {
+  const env = setup([{ id: 72, url: "https://x.com/home", cookieStoreId: "firefox-container-1" }],
+    async () => ({ type: "login", message: "Selected account is signed out" }));
+  let outsideCalls = 0;
+  env.ctx.browser.cookies = {
+    getAll: async () => { outsideCalls++; return []; },
+    getAllCookieStores: async () => { outsideCalls++; return [{ id: "firefox-default" }]; },
+  };
+  env.ctx.fetch = async () => { outsideCalls++; throw new Error("Unexpected background request"); };
+  const response = await env.ctx.SocialMediaBlockApi.blockXUser("example_user");
+  assert.equal(response.type, "login");
+  assert.equal(outsideCalls, 0);
+});
+
+test("X tab errors do not fall back to another browsing context", async () => {
+  const env = setup([{ id: 72, url: "https://x.com/home", cookieStoreId: "firefox-container-1" }],
+    async () => ({ type: "error", message: "Tab action failed" }));
+  let outsideCalls = 0;
+  env.ctx.browser.cookies = { getAll: async () => { outsideCalls++; return []; } };
+  env.ctx.fetch = async () => { outsideCalls++; throw new Error("Unexpected background request"); };
+  const response = await env.ctx.SocialMediaBlockApi.blockXUser("example_user");
+  assert.equal(response.type, "error");
+  assert.equal(outsideCalls, 0);
+});
