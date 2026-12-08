@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.9.19 (release candidate)
 
 - Request host permissions directly from the user-action handler and fail closed if Firefox's permissions API is unavailable.
 - Cancel pending automatic likes when a TikTok tab becomes hidden.
@@ -11,7 +11,7 @@
 - Disable private-window execution pending verified storage isolation.
 - Add a reproducible unsigned XPI builder, expand JavaScript regression CI and prepare English documentation plus draft privacy/security information.
 
-These changes are not yet packaged or released. Cookie-change detection is conservative and does not prove account identity.
+Native CI and reproducible unsigned builds are required for this candidate. Live Firefox validation and signing remain outstanding. Cookie-change detection is conservative and does not prove account identity.
 
 ## 2.9.18 - Viewer auf allen Websites und generische src-Bilder
 
