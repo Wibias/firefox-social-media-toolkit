@@ -377,12 +377,12 @@ clearBtn.addEventListener("click", async () => {
   await refreshBlockList();
 });
 
-startBtn.addEventListener("click", async () => {
+async function startModerationFromPopup() {
   const platform = activePlatform;
-  const permissionPromise = SocialMediaPermissions.requestAccess(platform);
   const initiatingTab = browser.tabs.query({ active: true, currentWindow: true }).then(tabs => tabs[0] || null).catch(() => null);
 
   const usernames = await getPlatformBlockList(platform);
+  if (platform !== activePlatform) return;
   if (!usernames.length) {
     blockerDot.className = "status-dot stopped";
     blockerStatus.textContent = "Blockliste ist leer.";
@@ -390,26 +390,22 @@ startBtn.addEventListener("click", async () => {
     return;
   }
 
-  let granted = true;
-  try {
-    granted = await permissionPromise;
-  } catch {
-    granted = false;
-  }
-  if (granted === false) {
+  // Starting a job never asks for new access. Only the dedicated
+  // permission button can request access, from its own user gesture.
+  const granted = await SocialMediaPermissions.isGranted(platform);
+  if (platform !== activePlatform) return;
+  if (!granted) {
     blockerDot.className = "status-dot stopped";
-    const detail = SocialMediaPermissions.getLastRequestError?.() || "";
-    if (detail) console.warn("[Social Media Toolkit] Permission request failed:", detail);
-    blockerStatus.textContent =
-      "Kein Zugriff auf " + PLATFORM_HOSTS[platform] +
-      ". Erlaube ihn im Add-on-Manager unter Berechtigungen.";
+    blockerStatus.textContent = "Kein Zugriff auf " + PLATFORM_HOSTS[platform] + ".";
     progressTextEl.textContent = "";
+    await refreshPermissionBanner();
     return;
   }
 
   const delayMs = Math.round(parseFloat(blockerDelayEl.value) * 1000);
   try {
     const source = await initiatingTab;
+    if (platform !== activePlatform) return;
     if (!Number.isInteger(source?.id)) throw new Error("Kein aktiver Start-Tab verfügbar.");
     await browser.runtime.sendMessage({ type: "start-job", platform, usernames, delayMs, initiatingTabId: source.id });
     await refreshBlockerJob();
@@ -417,7 +413,9 @@ startBtn.addEventListener("click", async () => {
     blockerDot.className = "status-dot stopped";
     blockerStatus.textContent = error.message || "Start fehlgeschlagen";
   }
-});
+}
+
+startBtn.addEventListener("click", startModerationFromPopup);
 
 stopBtn.addEventListener("click", async () => {
   await browser.runtime.sendMessage({ type: "stop-job" });
