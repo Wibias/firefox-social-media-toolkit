@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Social Media Toolkit",
-  "version": "2.9.19",
+  "version": "2.9.20",
   "description": "Instagram, X, TikTok und Twitch: Moderation, Media Sorter, Auto-Liker und optionaler Media Viewer für Websites.",
   "permissions": [
     "storage",
