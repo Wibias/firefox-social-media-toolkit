@@ -51,3 +51,8 @@ Beim Hover oder Tastaturfokus werden Views unten rechts angezeigt, ohne native L
 ## Versionshistorie
 
 Alle Versionsnotizen stehen in [CHANGELOG.md](CHANGELOG.md). Neue Releases werden ausschließlich dort ergänzt. Die separate [Migrationsanleitung](MIGRATION-2.9.0.md) beschreibt den Viewer-Import.
+
+## Private Fenster
+
+Die öffentliche Release-Kandidatenversion ist in privaten Firefox-Fenstern nicht verfügbar. Damit wird eine Vermischung von privaten und normalen Browserdaten im gemeinsamen Erweiterungsspeicher verhindert. Unterstützung für private Fenster setzt eine gesondert geprüfte Speichertrennung voraus.
+
