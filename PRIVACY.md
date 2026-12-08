@@ -6,6 +6,7 @@
 
 - Moderation: user-selected social-media account names, the block list, job progress and diagnostic messages are handled in Firefox extension storage.
 - Authenticated actions: Instagram, X, TikTok and Twitch features use the user's existing sessions, including cookies or session tokens where required. Account actions are sent to the corresponding platform.
+- Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. This guard does not copy, persist or log cookie values. It cannot prove the identity of the signed-in account or undo requests already dispatched.
 - Media sorting: Instagram post identifiers, media URLs, dates and engagement metadata are read from pages and platform requests.
 - Media viewer: enabled-site settings and diagnostics are stored locally. Media URLs, page metadata, images and video bytes can be processed or fetched for display. Some requests use site authentication; permitted TikTok CDN downloads use a restricted URL and size policy.
 - TikTok auto-liker: enablement and delay preferences use Firefox `storage.sync`. Firefox may synchronize those settings through the user's Mozilla account when add-on data sync is enabled.
