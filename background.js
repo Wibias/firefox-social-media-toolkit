@@ -4,6 +4,7 @@ const STORAGE_KEY = "job";
 const BLOCK_LIST_KEY = "blockList";
 const FAST_MODE_KEY = "blockerFastMode";
 const ALARM_NAME = "smb-job-tick";
+const JOB_SESSION_KEY = "smbJobSessionId";
 // Manual Instagram blocking walks a real profile page, which can take a while.
 const LOCK_TTL_MS = 180000;
 const MANUAL_SWITCH_DELAY_MS = 600;
@@ -212,17 +213,33 @@ async function applyResult(job, username, outcome) {
   return job;
 }
 
-async function processOne(job, username) {
+// Session storage survives non-persistent background-script restarts, but
+// cannot silently authenticate a persisted job after browser/extension restart.
+async function currentJobSession(create = false) {
+  try {
+    const stored = await browser.storage.session.get(JOB_SESSION_KEY);
+    if (typeof stored[JOB_SESSION_KEY] === "string" && stored[JOB_SESSION_KEY]) return stored[JOB_SESSION_KEY];
+    if (!create) return null;
+    const id = crypto.randomUUID();
+    await browser.storage.session.set({ [JOB_SESSION_KEY]: id });
+    return id;
+  } catch {
+    return null;
+  }
+}
 
+async function processOne(job, username) {
+  const context = job.executionContext;
+  if (!context) return { type: "login", message: "Ausführungskontext fehlt. Bitte Blockierung neu starten." };
   if (job.platform === "instagram") {
     if (job.mode === "manual") {
-      return SocialMediaBlockApi.blockInstagramUserManual(username);
+      return SocialMediaBlockApi.blockInstagramUserManual(username, context);
     }
-    return SocialMediaBlockApi.blockInstagramUser(username);
+    return SocialMediaBlockApi.blockInstagramUser(username, context);
   }
-  if (job.platform === "x") return SocialMediaBlockApi.blockXUser(username);
-  if (job.platform === "tiktok") return SocialMediaBlockApi.blockTikTokUser(username);
-  if (job.platform === "twitch") return SocialMediaBlockApi.blockTwitchUser(username);
+  if (job.platform === "x") return SocialMediaBlockApi.blockXUser(username, context);
+  if (job.platform === "tiktok") return SocialMediaBlockApi.blockTikTokUser(username, context);
+  if (job.platform === "twitch") return SocialMediaBlockApi.blockTwitchUser(username, context);
   return { type: "error", message: "Unbekannte Plattform: " + String(job.platform || "") };
 }
 
@@ -234,6 +251,17 @@ async function processQueue() {
     const claimed = await serializeJob(async () => {
       const job = await getJob();
       if (!job || job.status !== "running") {
+        await clearJobAlarm();
+        return null;
+      }
+      const sessionId = await currentJobSession();
+      if (!sessionId || !job.executionContext || job.executionContext.sessionId !== sessionId) {
+        job.status = "stopped";
+        job.lastMessage = "Browser-Sitzung oder Ausführungskontext geändert. Bitte Blockierung erneut starten.";
+        job.processingUsername = null;
+        job.processingStartedAt = null;
+        job.updatedAt = Date.now();
+        await saveJob(job);
         await clearJobAlarm();
         return null;
       }
@@ -354,17 +382,26 @@ async function stopRunningJobForHandoff() {
   await clearJobAlarm();
 }
 
-function startJob(platform, usernames, delayMs) {
-  return serializeJob(() => startJobLocked(platform, usernames, delayMs));
+function startJob(platform, usernames, delayMs, initiatingTabId) {
+  return serializeJob(() => startJobLocked(platform, usernames, delayMs, initiatingTabId));
 }
-async function startJobLocked(platform, usernames, delayMs) {
-  if (!usernames.length) throw new Error("Blockliste ist leer.");
+async function startJobLocked(platform, usernames, delayMs, initiatingTabId) {
+  if (!Object.hasOwn(CONTENT_SCRIPT_FILES, platform)) throw new Error("Unbekannte Plattform.");
+  if (!Array.isArray(usernames) || !usernames.length ||
+      usernames.some(name => typeof name !== "string" || !name.trim() || name.length > 256)) {
+    throw new Error("Blockliste ist leer oder ungültig.");
+  }
+  if (!Number.isFinite(delayMs) || delayMs < 500 || delayMs > 10000) throw new Error("Ungültige Wartezeit.");
+  const sessionId = await currentJobSession(true);
+  if (!sessionId) throw new Error("Firefox-Sitzung kann nicht sicher gebunden werden.");
+  const context = await SocialMediaBlockApi.prepareJobContext(platform, initiatingTabId);
 
   await stopRunningJobForHandoff();
 
   const job = {
     id: crypto.randomUUID(),
     platform,
+    executionContext: { ...context, sessionId },
     status: "running",
     mode: "api",
     modeSwitchedAt: null,
@@ -576,48 +613,83 @@ browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message.type === "tiktok-get-csrf") {
     return (async () => {
-      let host;
-      try { host = new URL(sender?.url || sender?.tab?.url).hostname; }
-      catch { return { csrfToken: "", debug: { denied: true } }; }
-      if (host !== "tiktok.com" && !host.endsWith(".tiktok.com")) {
-        return { csrfToken: "", debug: { denied: true } };
+      // Only a top-level TikTok document may access its own cookie store.
+      // Never fall back to the extension's default store.
+      const denied = { csrfToken: "", debug: { denied: true } };
+      let url, tabUrl;
+      try {
+        url = new URL(sender?.url);
+        tabUrl = new URL(sender?.tab?.url);
+      } catch { return denied; }
+      const storeId = sender?.tab?.cookieStoreId;
+      if (sender?.frameId !== 0 ||
+          !Number.isInteger(sender?.tab?.id) ||
+          typeof storeId !== "string" || !storeId ||
+          url.protocol !== "https:" || url.origin !== tabUrl.origin ||
+          !(url.hostname === "tiktok.com" || url.hostname.endsWith(".tiktok.com"))) {
+        return denied;
       }
-      const filters = [
-        { url: "https://www.tiktok.com/", name: "tt_csrf_token" },
-        { domain: "tiktok.com", name: "tt_csrf_token" },
-        { domain: ".tiktok.com", name: "tt_csrf_token" },
-      ];
-      const tried = [];
-      for (const filter of filters) {
-        try {
-          const storeId = sender?.tab?.cookieStoreId;
-          const cookies = await browser.cookies.getAll(storeId ? { ...filter, storeId } : filter);
-          tried.push({ filter, count: cookies.length });
-          const csrfCookie = cookies.find((cookie) => cookie.name === "tt_csrf_token");
-          if (csrfCookie?.value) {
-            return {
-              csrfToken: csrfCookie.value,
-              debug: { tried, found: csrfCookie.domain + csrfCookie.path },
-            };
-          }
-        } catch (error) {
-          tried.push({ filter, error: error?.message || String(error) });
-        }
+      try {
+        const cookie = await browser.cookies.get({
+          url: url.href,
+          name: "tt_csrf_token",
+          storeId,
+        });
+        return { csrfToken: cookie?.value || "", debug: { found: Boolean(cookie?.value) } };
+      } catch {
+        return { csrfToken: "", debug: { found: false } };
       }
-      return { csrfToken: "", debug: { tried } };
     })();
   }
   if (message.type === "block-list-mutate") {
     return mutateBlockList(message.platform, message.username, message.operation);
   }
   if (message.type === "start-job") {
-    return startJob(message.platform, message.usernames, message.delayMs);
+    return startJob(message.platform, message.usernames, message.delayMs, message.initiatingTabId);
   }
   if (message.type === "stop-job") return stopJob();
   if (message.type === "badge-update") {
     updateBadge().catch(() => {});
   }
   return undefined;
+});
+
+// A cookie-store binding alone cannot distinguish logins in that store.
+// Stop conservatively on observed changes to known authentication cookies.
+// Only cookie metadata is used; values are not copied, logged or persisted.
+const JOB_AUTH_COOKIES = Object.freeze({
+  instagram: { domains: ["instagram.com"], names: ["sessionid", "ds_user_id"] },
+  x: { domains: ["x.com", "twitter.com"], names: ["auth_token", "twid"] },
+  tiktok: { domains: ["tiktok.com"], names: ["sessionid", "sessionid_ss", "sid_tt", "uid_tt", "uid_tt_ss"] },
+  twitch: { domains: ["twitch.tv"], names: ["auth-token"] },
+});
+
+function onJobAuthCookieChanged(change) {
+  const { name, domain, storeId } = change?.cookie || {};
+  if (typeof name !== "string" || typeof domain !== "string" || typeof storeId !== "string") return;
+  const host = domain.toLowerCase().replace(/^\./, "");
+  const platforms = Object.keys(JOB_AUTH_COOKIES).filter(platform => {
+    const rule = JOB_AUTH_COOKIES[platform];
+    return rule.names.includes(name) &&
+      rule.domains.some(root => host === root || host.endsWith("." + root));
+  });
+  if (!platforms.length) return;
+  return serializeJob(async () => {
+    const job = await getJob();
+    if (job?.status !== "running" || !platforms.includes(job.platform) ||
+        job.executionContext?.cookieStoreId !== storeId) return;
+    job.status = "stopped";
+    job.lastMessage = "Anmeldesitzung hat sich geändert. Bitte Konto prüfen und Blockierung erneut starten.";
+    job.processingUsername = null;
+    job.processingStartedAt = null;
+    job.updatedAt = Date.now();
+    await saveJob(job);
+    await clearJobAlarm();
+  });
+}
+
+browser.cookies?.onChanged?.addListener(change => {
+  Promise.resolve(onJobAuthCookieChanged(change)).catch(() => {});
 });
 
 browser.alarms.onAlarm.addListener((alarm) => {

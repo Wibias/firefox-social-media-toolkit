@@ -399,8 +399,9 @@ async function advance(clock, ms) {
 function instagramTabBrowser(tabState) {
   const events = { api: [], manual: [], updated: [], created: [], injected: [] };
   const status = () => tabState.status || "complete";
-  const manualTab = { id: 6, url: "", discarded: false };
-  const viewerTab = { id: 5, url: tabState.url || "", discarded: false };
+  const binding = { cookieStoreId: "firefox-default", windowId: 1 };
+  const manualTab = { id: 6, url: "", discarded: false, ...binding, active: false };
+  const viewerTab = { id: 5, url: tabState.url || "", discarded: false, ...binding, active: true };
   const browser = {
     tabs: {
       query: async () =>
@@ -411,7 +412,7 @@ function instagramTabBrowser(tabState) {
         if (id === 6) {
           return { ...manualTab, url: manualTab.url, status: status(), discarded: false };
         }
-        return { id, url: tabState.url, status: status(), discarded: false };
+        return { ...viewerTab, id, url: tabState.url, status: status(), discarded: false };
       },
       update: async (id, info) => {
         if (info?.url) {
@@ -420,12 +421,12 @@ function instagramTabBrowser(tabState) {
           else tabState.url = info.url;
         }
         if (info?.active) tabState.active = true;
-        return { id, url: info?.url || tabState.url, status: "complete", discarded: false };
+        return { ...(id === 6 ? manualTab : viewerTab), id, url: info?.url || tabState.url, status: "complete", discarded: false };
       },
       create: async (info) => {
         events.created.push(info);
         manualTab.url = info.url;
-        return { id: 6, url: info.url, status: status(), discarded: false };
+        return { ...manualTab, url: info.url, status: status(), discarded: false };
       },
       reload: async () => {},
       sendMessage: async (id, message) => {
@@ -518,6 +519,7 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
   const store = {};
   store.job = {
     platform: "instagram",
+    executionContext: { tabId: 5, cookieStoreId: "firefox-default", windowId: 1, sessionId: "test-session" },
     status: "running",
     mode: "api",
     delayMs: 0,
@@ -545,6 +547,7 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
         Object.assign(store, items);
       },
     },
+    session: { get: async (key) => ({ [key]: "test-session" }) },
     sync: { get: async (defaults) => ({ ...(defaults || {}) }) },
     onChanged: { addListener: () => {} },
   };

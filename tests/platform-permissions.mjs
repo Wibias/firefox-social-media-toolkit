@@ -50,14 +50,17 @@ async function testRequestsInstagramAccessAndReloadsMatchingTabs() {
   assert.deepEqual(JSON.parse(JSON.stringify(probe)), { supported: true, tabCount: 2, responsive: 1 });
 
   await api.grantAndReload("instagram");
-  assert.equal(requests.length, 1, "an already-granted origin must not prompt again");
+  assert.equal(requests.length, 2, "request runs in the click turn; Firefox grants existing origins silently");
   assert.deepEqual(reloaded, [7, 9, 7, 9], "banner repair must reload open tabs when the script is inactive");
 }
 
-async function testMissingPermissionsApiDoesNotBlockTheToolkit() {
+async function testMissingPermissionsApiFailsClosed() {
   const api = loadPermissions({});
-  assert.equal(await api.isGranted("x"), true);
-  assert.equal(await api.requestAccess("x"), true);
+  assert.equal(await api.isGranted("x"), false);
+  assert.equal(await api.requestAccess("x"), false);
+  assert.match(api.getLastRequestError(), /nicht verfügbar/);
+  assert.equal(await api.isGranted("__proto__"), false);
+  assert.equal(await api.requestAccess("__proto__"), false);
   assert.deepEqual(JSON.parse(JSON.stringify(await api.probeOpenTabs("x"))), {
     supported: false,
     tabCount: 0,
@@ -154,9 +157,12 @@ async function testRequestHostAccessStartsInTheClickTurn() {
     },
   };
   const api = loadPermissions(browser);
-  const pending = api.requestHostAccess("twitch");
-  assert.equal(requestStarted, true, "request must start before any awaited probe");
-  assert.equal(await pending, true);
+  for (const method of ["requestHostAccess", "requestAccess", "grantAndReload"]) {
+    requestStarted = false;
+    const pending = api[method]("twitch");
+    assert.equal(requestStarted, true, method + " must start before any awaited probe");
+    assert.equal(await pending, true);
+  }
 }
 
 async function testDeniedRequestSurfacesTheReason() {
@@ -210,7 +216,7 @@ async function testRepairWaitsForContentScriptsAfterReload() {
 }
 
 await testRequestsInstagramAccessAndReloadsMatchingTabs();
-await testMissingPermissionsApiDoesNotBlockTheToolkit();
+await testMissingPermissionsApiFailsClosed();
 await testDeniedTabQueryStillSurfacesAsMissingAccess();
 await testRepairInjectsWithoutReloadWhenProbeStartsAnswering();
 await testRepairSurfacesBackgroundInjectionFailure();

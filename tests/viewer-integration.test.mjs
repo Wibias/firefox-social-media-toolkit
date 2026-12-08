@@ -28,7 +28,7 @@ test('combined backgrounds coexist, registrations stay domain-scoped, cookie loo
     storage:{local:{get:async k=>k==='enabledSites'?{enabledSites}:{},set:async()=>{}},sync:{get:async()=>({})},onChanged:event()},
     action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{}},alarms:{clear:async()=>true,onAlarm:event()},
     tabs:{onRemoved:event(),create:async opts=>{created.push(opts);return {id:42}}},
-    cookies:{getAll:async f=>{cookies.push(f);return [{name:'tt_csrf_token',value:'token',domain:'.tiktok.com'}]}},
+    cookies:{get:async f=>{cookies.push(f);return {name:'tt_csrf_token',value:'token',domain:'.tiktok.com'}}},
     scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async ({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts){assert.ok(!registry.has(s.id)); registry.set(s.id,s);}}},
     webRequest:{onBeforeSendHeaders:{addListener:fn=>{header=fn}}}
   };
@@ -51,7 +51,7 @@ test('combined backgrounds coexist, registrations stay domain-scoped, cookie loo
   assert.equal(header({method:'GET',url:'https://i.instagram.com/api/v1/feed/'}),undefined);
   const denied=await toolkit({type:'tiktok-get-csrf'},{url:'https://example.org/'});
   assert.equal(denied.csrfToken,'');assert.equal(cookies.length,0);
-  const granted=await toolkit({type:'tiktok-get-csrf'},{url:'https://www.tiktok.com/',tab:{cookieStoreId:'firefox-container-1'}});
+  const granted=await toolkit({type:'tiktok-get-csrf'},{url:'https://www.tiktok.com/',frameId:0,tab:{id:5,url:'https://www.tiktok.com/',cookieStoreId:'firefox-container-1'}});
   assert.equal(granted.csrfToken,'token');assert.equal(cookies[0].url,'https://www.tiktok.com/');assert.equal(cookies[0].storeId,'firefox-container-1');
   const opening=viewer({type:'openPlainImage',srcUrl:'https://example.org/image.jpg'},{tab:{id:5}});
   await Promise.resolve();

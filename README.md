@@ -1,43 +1,51 @@
-# Social Media Toolkit + Instagram Media Sorter (Firefox)
+# Social Media Toolkit
 
-Version 2.9.18; Zusammenschluss der gelieferten Social Media Toolkit 2.6.108 und Instagram Media Sorter 1.0.27.
+A Firefox extension for social-media moderation, media sorting and viewing.
 
-## Funktionsumfang
+[Deutsch](README.de.md) | [Privacy](PRIVACY.md) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
 
-- Instagram: Blockliste, automatisches/manuelles Blockieren, Kommentar-Buttons, Media Sorter auf Profilen (Fotos, Videos, Datumsreihenfolge, Alle laden).
-- X: Bulk Blocker.
-- TikTok: Bulk Blocker und Auto-Liker.
-- Twitch: Bulk Blocker mit Sammel-Buttons im Chat.
-- Ein Popup: Instagram > Bulk Blocker / Media Sorter, X > Bulk Blocker, TikTok > Bulk Blocker / Auto-Liker, Twitch > Bulk Blocker.
-- Das Popup startet auf der Plattform des aktiven Tabs; außerhalb der vier Seiten auf dem zuletzt geöffneten Bereich.
-- Fehlt beim Start der Blockierung ein Tab der Zielseite, wird die Seite inaktiv im Hintergrund geöffnet.
+## Features
 
-## Wichtige Hinweise zu Daten und Installation
+- Instagram: moderation queue, comment controls, profile media sorting by date and available engagement metadata, and loading additional posts.
+- X and Twitch: account-blocking queues.
+- TikTok: account-blocking queue and an optional auto-liker, disabled by default.
+- Media Viewer: inspect supported images and videos on explicitly enabled sites; optional all-websites mode.
+- Shared popup, settings migration and user-controlled cancellation.
 
-- Die Hauptversion behält die **ID `social-media-blocker@local`**. Ein echtes signiertes Update unter dieser ID kann die vorhandene Toolkit-Blockliste übernehmen.
-- **Die Media-Sorter-Einstellungen der alten eigenständigen Erweiterung lassen sich aufgrund separater Firefox-Speicherbereiche nicht automatisch übernehmen.** In v2.7.4 lassen sich die Werte aber manuell per JSON importieren (siehe CHANGELOG.md, Version 2.7.4).
-- `*-test.xpi` verwendet eine **andere Test-ID** und hat deshalb einen leeren Datenbestand. Der Test ist isoliert und ist **kein Update** für das bisherige Toolkit.
-- Beide bisherigen Erweiterungen während des Tests **deaktivieren, nicht deinstallieren**. Insbesondere sonst doppelte Skript-Injektion/Buttons möglich.
-- Firefox Release benötigt eine signierte XPI für eine dauerhafte Installation. Unsigned XPI nur temporär unter `about:debugging#/runtime/this-firefox` laden. Die Signierung ist hier nicht durchgeführt.
-- Eigene Einstellungen/Blocklisten sichern, bevor ein altes Add-on gelöscht wird. Das Entfernen einer Firefox-Erweiterung kann ihre Storage-Daten löschen.
-- Installiert man die Test-ID und später die Haupt-ID, werden Testdaten nicht automatisch übernommen.
+Moderation requests use the account in the selected Firefox browsing context. Check the account and queue before starting. Cookie changes may stop an active job; review the account before restarting. Already-dispatched requests cannot always be cancelled.
 
-## Tests
+These integrations depend on website behavior and may stop working when platforms change. Follow the relevant platform terms, respect rate limits, and use media only where you have permission. This repository does not establish platform endorsement or compatibility with every site.
 
-Mit Node.js 22+ im Quellordner: `node --test tests/*.test.mjs` und zusätzlich `node tests/instagram-plus-performance.mjs` etc. Alle `.mjs` unter `tests/` können einzeln ausgeführt werden.
+## Installation and migration
 
-## Einschränkungen
+Requires Firefox 128 or later according to the current manifest; compatibility with that minimum must still be verified. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. Standard Firefox requires signing for permanent installation.
 
-- DOM-Verhalten kann sich durch Instagram, X und TikTok jederzeit ändern.
-- Ein Live-Test in einer angemeldeten echten Firefox-Sitzung und eine Langzeit-RAM-Messung stehen noch aus. "Kein Memory Leak" ist deshalb **nicht** belegt.
-- Sortierung basiert auf dekodierten Instagram-Post-IDs (Erstellungszeit-Schätzung), nicht auf einem offiziellen Instagram-Sort-API.
+The existing ID `social-media-blocker@local` is retained. Back up your blocklists and settings. The former standalone Instagram Media Sorter used separate storage; see [the migration guide](MIGRATION-2.9.0.md) and [German documentation](README.de.md). Disable overlapping old extensions during testing rather than uninstalling them.
 
-## Instagram Media Sorter: Engagement und Sammelladen
+## Permissions and privacy
 
-Likes, Kommentare und Views werden aus verfügbaren Seiten- und Netzwerkmetadaten übernommen. Nach Wahl einer Engagement-Sortierung oder Klick auf „Alle laden“ werden fehlende Beitragsdaten unabhängig von Sortierung und Filter fortlaufend abgefragt. Ein Profilabruf mit HTTP 404 führt zum Einzelabruf. Weitere Gruppen von bis zu 12 Beiträgen werden automatisch verarbeitet, auch während und nach der Paginierung. Zwischen Einzelabrufen liegen mindestens 750 ms; pro Profil-Tab läuft jeweils nur eine Anfrage gleichzeitig. Es gibt keine Garantie für eine von Instagram akzeptierte Abrufrate. HTTP 401/403/429 und sonstige Abruffehler stoppen weitere Anfragen; einzelne Beitrags-404 werden übersprungen. Explizites Stoppen bleibt bis zum manuellen Neustart bestehen. „Abbrechen“ beim Sammelladen stoppt beide Abrufe. Beim Profilwechsel wird der alte Abruf beendet. Hintergrund-Tabs können gedrosselt werden; nach Tab-Schließung läuft kein Abruf weiter.
+The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Some features use authenticated platform requests and Firefox Sync settings. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
 
-Beim Hover oder Tastaturfokus werden Views unten rechts angezeigt, ohne native Likes und Kommentare zu verändern. Unbekannte Werte bleiben unbekannt („n/v“). Auch Fotos werden beim aktivierten Abruf geprüft, sofern Instagram Werte liefert.
+## Testing
 
-## Versionshistorie
+Requires Node.js 22+:
 
-Alle Versionsnotizen stehen in [CHANGELOG.md](CHANGELOG.md). Neue Releases werden ausschließlich dort ergänzt. Die separate [Migrationsanleitung](MIGRATION-2.9.0.md) beschreibt den Viewer-Import.
+```powershell
+Get-ChildItem tests -Filter '*.mjs' | ForEach-Object { node --test $_.FullName; if ($LASTEXITCODE -ne 0) { throw "Test failed: $_" } }
+```
+
+Browser integration and long-duration memory tests remain outstanding. Engagement metrics are limited to available platform metadata; inferred Instagram post dates are not an official sorting API.
+
+## Reproducible unsigned build
+
+Requires Python 3.9+ (standard library only):
+
+```sh
+python scripts/build_xpi.py
+```
+
+The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads the version from the manifest, refuses overwrites and uses the explicit `build-files.json` allowlist. Identical source bytes produce identical unsigned packages. Signing is a separate step. Versioned packages are generated from source; obsolete tracked XPIs are removed from the current tree.
+
+## Release status and licensing
+
+Version 2.9.19 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
