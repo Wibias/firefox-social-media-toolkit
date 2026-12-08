@@ -1,6 +1,7 @@
 {
   "slug": "firefox-social-media-toolkit",
   "files": [
+    "LICENSE",
     "background.js",
     "content/blocker.js",
     "content/ig-manual-block.js",
