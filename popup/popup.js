@@ -378,9 +378,11 @@ clearBtn.addEventListener("click", async () => {
 });
 
 startBtn.addEventListener("click", async () => {
-  const permissionPromise = SocialMediaPermissions.requestAccess(activePlatform);
+  const platform = activePlatform;
+  const permissionPromise = SocialMediaPermissions.requestAccess(platform);
+  const initiatingTab = browser.tabs.query({ active: true, currentWindow: true }).then(tabs => tabs[0] || null).catch(() => null);
 
-  const usernames = await getPlatformBlockList();
+  const usernames = await getPlatformBlockList(platform);
   if (!usernames.length) {
     blockerDot.className = "status-dot stopped";
     blockerStatus.textContent = "Blockliste ist leer.";
@@ -392,14 +394,14 @@ startBtn.addEventListener("click", async () => {
   try {
     granted = await permissionPromise;
   } catch {
-    granted = true;
+    granted = false;
   }
   if (granted === false) {
     blockerDot.className = "status-dot stopped";
     const detail = SocialMediaPermissions.getLastRequestError?.() || "";
     if (detail) console.warn("[Social Media Toolkit] Permission request failed:", detail);
     blockerStatus.textContent =
-      "Kein Zugriff auf " + PLATFORM_HOSTS[activePlatform] +
+      "Kein Zugriff auf " + PLATFORM_HOSTS[platform] +
       ". Erlaube ihn im Add-on-Manager unter Berechtigungen.";
     progressTextEl.textContent = "";
     return;
@@ -407,7 +409,9 @@ startBtn.addEventListener("click", async () => {
 
   const delayMs = Math.round(parseFloat(blockerDelayEl.value) * 1000);
   try {
-    await browser.runtime.sendMessage({ type: "start-job", platform: activePlatform, usernames, delayMs });
+    const source = await initiatingTab;
+    if (!Number.isInteger(source?.id)) throw new Error("Kein aktiver Start-Tab verfügbar.");
+    await browser.runtime.sendMessage({ type: "start-job", platform, usernames, delayMs, initiatingTabId: source.id });
     await refreshBlockerJob();
   } catch (error) {
     blockerDot.className = "status-dot stopped";
