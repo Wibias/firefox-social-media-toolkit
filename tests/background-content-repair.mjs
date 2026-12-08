@@ -86,7 +86,7 @@ async function testBackgroundReportsInjectionError() {
   assert.match(outcome.errors[0], /Injection denied by host/);
 }
 
-async function testBackgroundFallsBackToTabsExecuteScript() {
+async function testBackgroundDoesNotUseRemovedTabsExecuteScript() {
   const fallbackFiles = [];
   const { browser, getListener } = baseBrowser({
     scripting: {
@@ -102,8 +102,9 @@ async function testBackgroundFallsBackToTabsExecuteScript() {
   };
   loadBackground(browser);
   const outcome = await getListener()({ type: "repair-content-scripts", platform: "instagram" });
-  assert.equal(outcome.injected, 1);
-  assert.deepEqual(fallbackFiles, ["content/blocker.js", "lib/grid-sort.js", "content/media-sorter.js", "content/ig-manual-block.js"]);
+  assert.equal(outcome.injected, 0);
+  assert.deepEqual(fallbackFiles, []);
+  assert.match(outcome.errors[0], /scripting returned no effect/);
 }
 
 async function testBackgroundProbesRenderedContentScriptMarker() {
@@ -126,6 +127,6 @@ async function testBackgroundProbesRenderedContentScriptMarker() {
 
 await testBackgroundInjectsInstagramScriptsAtExtensionRoot();
 await testBackgroundReportsInjectionError();
-await testBackgroundFallsBackToTabsExecuteScript();
+await testBackgroundDoesNotUseRemovedTabsExecuteScript();
 await testBackgroundProbesRenderedContentScriptMarker();
 console.log("Background content repair regression: PASS");
