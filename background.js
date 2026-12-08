@@ -461,17 +461,6 @@ async function repairContentScripts(platform) {
       errors.push(error?.message || String(error));
     }
 
-    if (browser.tabs?.executeScript) {
-      for (const file of files.required) {
-        try {
-          await browser.tabs.executeScript(tab.id, { file });
-          loaded = true;
-        } catch (error) {
-          errors.push("tabs: " + (error?.message || String(error)));
-        }
-      }
-    }
-
     if (loaded) injected += 1;
 
     // Static content CSS is not always applied to tabs opened before an update.
@@ -488,15 +477,6 @@ async function repairContentScripts(platform) {
         await browser.scripting.executeScript({ target: { tabId: tab.id }, files: files.optional });
       } catch (error) {
         errors.push("optional: " + (error?.message || String(error)));
-      }
-      if (browser.tabs?.executeScript) {
-        for (const file of files.optional) {
-          try {
-            await browser.tabs.executeScript(tab.id, { file });
-          } catch (error) {
-            errors.push("optional tabs: " + (error?.message || String(error)));
-          }
-        }
       }
     }
     await forceScanContentScripts(platform);
