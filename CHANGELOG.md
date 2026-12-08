@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.9.21 (release candidate)
+
+- Require Firefox Desktop 142 or newer; Android support is not declared.
+- Build the Instagram sorting toolbar with DOM operations instead of HTML assignment.
+- Declare data sent to social-media platforms and make Firefox Sync for auto-liker settings conditional on optional data consent. Existing settings are migrated locally when needed.
+- Review the data-transmission declaration and document its scope.
+
+Full feature and network validation and signing remain outstanding.
+
 ## 2.9.20 (release candidate)
 
 - Remove unsupported Manifest V2 script-injection fallback; retain the supported MV3 repair path.
