@@ -105,3 +105,36 @@ test("legacy unbound jobs stop instead of selecting another account",async()=>{
   assert.equal(e.state.job.status,"stopped");
   assert.deepEqual(e.state.job.queue,["alpha"]);
 });
+
+test("relevant login-cookie change stops a job without losing pending work",async()=>{
+  const e=await setup();
+  await e.run('mutateBlockList("x","alpha","add")');
+  await e.run('startJob("x",["alpha","beta"],1000,7)');
+  const running=e.run("processQueue()");
+  await e.waitFor(1);
+  await e.run('onJobAuthCookieChanged({cookie:{name:"auth_token",domain:".x.com",storeId:"firefox-container-1",value:"test-secret-not-to-be-persisted"},removed:true,cause:"overwrite"})');
+  assert.equal(e.state.job.status,"stopped");
+  assert.deepEqual(e.state.job.queue,["alpha","beta"]);
+  assert.ok(!JSON.stringify(e.state).includes("test-secret-not-to-be-persisted"));
+  e.requests[0].resolve({type:"blocked",message:"late"});
+  await running;
+  assert.equal(e.state.job.status,"stopped");
+  assert.equal(e.state.blockList.length,1);
+});
+
+test("unrelated cookies, hosts and stores do not stop the job",async()=>{
+  const e=await setup();
+  await e.run('startJob("x",["alpha"],1000,7)');
+  for (const cookie of [
+    {name:"auth_token",domain:".x.com",storeId:"firefox-default"},
+    {name:"auth_token",domain:".notx.com",storeId:"firefox-container-1"},
+    {name:"auth_token",domain:".x.com.evil.test",storeId:"firefox-container-1"},
+    {name:"theme",domain:".x.com",storeId:"firefox-container-1"},
+    {name:"auth-token",domain:".twitch.tv",storeId:"firefox-container-1"},
+  ]) {
+    await e.run("onJobAuthCookieChanged("+JSON.stringify({cookie})+")");
+    assert.equal(e.state.job.status,"running");
+  }
+  await e.run('onJobAuthCookieChanged({cookie:{name:"twid",domain:".twitter.com",storeId:"firefox-container-1"}})');
+  assert.equal(e.state.job.status,"stopped");
+});
