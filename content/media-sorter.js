@@ -470,24 +470,50 @@
     element.dataset.theme = detectTheme();
     element.setAttribute("role", "toolbar");
     element.setAttribute("aria-label", "Instagram-Beiträge sortieren");
-    element.innerHTML = [
-      '<span class="igsv-title">Sortieren</span>',
-      '<span class="igsv-group" role="group" aria-label="Nach Medientyp filtern">',
-      '<button type="button" class="igsv-btn" data-filter="all" aria-pressed="true">Alle</button>',
-      '<button type="button" class="igsv-btn" data-filter="photo" aria-pressed="false">Fotos</button>',
-      '<button type="button" class="igsv-btn" data-filter="video" aria-pressed="false">Videos</button>',
-      "</span>",
-      '<span class="igsv-group" role="group" aria-label="Sortierreihenfolge">',
-      '<button type="button" class="igsv-btn" data-sort="newest" aria-pressed="true">Neueste</button>',
-      '<button type="button" class="igsv-btn" data-sort="oldest" aria-pressed="false">Älteste</button>',
-      '<button type="button" class="igsv-btn" data-sort="likes" aria-pressed="false">Likes</button>',
-      '<button type="button" class="igsv-btn" data-sort="comments" aria-pressed="false">Kommentare</button>',
-      '<button type="button" class="igsv-btn" data-sort="views" aria-pressed="false">Views</button>',
-      "</span>",
-      '<span class="igsv-count" role="status" aria-live="polite"></span>',
-      '<button type="button" class="igsv-load igsv-metrics" hidden>Werte laden</button>',
-      '<button type="button" class="igsv-load igsv-all">Alle laden</button>'
-    ].join("");
+    const title = document.createElement("span");
+    title.className = "igsv-title";
+    title.textContent = "Sortieren";
+    element.append(title);
+
+    function addGroup(label, key, buttons) {
+      const group = document.createElement("span");
+      group.className = "igsv-group";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", label);
+      for (const [value, caption, pressed] of buttons) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "igsv-btn";
+        button.dataset[key] = value;
+        button.setAttribute("aria-pressed", String(pressed));
+        button.textContent = caption;
+        group.append(button);
+      }
+      element.append(group);
+    }
+
+    addGroup("Nach Medientyp filtern", "filter", [
+      ["all", "Alle", true], ["photo", "Fotos", false], ["video", "Videos", false]
+    ]);
+    addGroup("Sortierreihenfolge", "sort", [
+      ["newest", "Neueste", true], ["oldest", "Älteste", false],
+      ["likes", "Likes", false], ["comments", "Kommentare", false], ["views", "Views", false]
+    ]);
+
+    const count = document.createElement("span");
+    count.className = "igsv-count";
+    count.setAttribute("role", "status");
+    count.setAttribute("aria-live", "polite");
+    const metrics = document.createElement("button");
+    metrics.type = "button";
+    metrics.className = "igsv-load igsv-metrics";
+    metrics.hidden = true;
+    metrics.textContent = "Werte laden";
+    const load = document.createElement("button");
+    load.type = "button";
+    load.className = "igsv-load igsv-all";
+    load.textContent = "Alle laden";
+    element.append(count, metrics, load);
     element.addEventListener("click", handleBarClick);
     return element;
   }
