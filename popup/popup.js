@@ -218,7 +218,7 @@ function updateLikerDelay(seconds) {
 }
 
 async function loadLikerSettings() {
-  const stored = await browser.storage.sync.get(LIKER_DEFAULTS);
+  const stored = { ...LIKER_DEFAULTS, ...await browser.runtime.sendMessage({ type: "get-liker-settings" }) };
   enabledEl.checked = stored.enabled;
   delayEl.value = stored.delaySeconds;
   updateLikerDelay(stored.delaySeconds);
@@ -226,7 +226,7 @@ async function loadLikerSettings() {
 }
 
 function saveLikerSettings(partial) {
-  return browser.storage.sync.set(partial);
+  return browser.runtime.sendMessage({ type: "set-liker-settings", settings: partial });
 }
 
 function notifyLikerTabs() {

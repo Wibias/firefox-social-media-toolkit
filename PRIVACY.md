@@ -9,7 +9,7 @@
 - Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. This guard does not copy, persist or log cookie values. It cannot prove the identity of the signed-in account or undo requests already dispatched.
 - Media sorting: Instagram post identifiers, media URLs, dates and engagement metadata are read from pages and platform requests.
 - Media viewer: enabled-site settings and diagnostics are stored locally. Media URLs, page metadata, images and video bytes can be processed or fetched for display. Some requests use site authentication; permitted TikTok CDN downloads use a restricted URL and size policy.
-- TikTok auto-liker: enablement and delay preferences use Firefox `storage.sync`. Firefox may synchronize those settings through the user's Mozilla account when add-on data sync is enabled.
+- TikTok auto-liker: enablement and delay preferences are stored locally. When the optional technical-and-interaction data permission is granted, Firefox Sync can synchronize these preferences through the user's Mozilla account.
 - Imported/exported settings may include enabled websites and other private configuration.
 
 ## Recipients and control
@@ -20,6 +20,14 @@ Platform requests go to the corresponding social-media site or its media infrast
 
 The release candidate explicitly declares `incognito: not_allowed` in its manifest. Private-window execution is disabled because isolation of shared extension storage has not been verified. This is a release scope limitation, not a claim that the extension supports private browsing safely.
 
+## Supported Firefox versions
+
+Firefox Desktop 142 or later. Android compatibility is not declared or tested.
+
+## Manifest data declaration
+
+The manifest declares authentication information (session-dependent platform operations), website content (media, cookies, headers and request/response data), website activity (account actions such as blocks and likes), browsing activity (page and media URLs) and personally identifying information (account handles and profile identifiers) as necessary for its primary platform integrations. Technical and interaction data is optional: the extension uses local auto-liker preferences by default and writes preferences to Firefox Sync only if Firefox reports the optional permission as granted. Existing Sync preferences can be read once to migrate them locally; this does not remove previously synchronized data from the user's Mozilla account. Denying optional Sync consent does not disable local auto-liker settings. No developer-operated collection service has been identified.
+
 ## Release verification still required
 
-Audit all network requests, session/account identity changes, private-window storage, synchronization, media processing and third-party code. Check the actual platform terms and obtain appropriate user consent for authenticated/background transmissions. The current manifest declaration of no data collection/transmission must not be assumed correct. No developer-operated analytics service has been identified in the reviewed paths, but a complete audit is not yet available.
+Audit all network requests, session/account identity changes, private-window storage, synchronization, media processing and third-party code. Check the actual platform terms and obtain appropriate user consent for authenticated/background transmissions. The revised manifest categories are a source-based classification; actual data flows, consent and platform policies must still be validated before signing. No developer-operated analytics service has been identified in the reviewed paths, but a complete audit is not yet available.

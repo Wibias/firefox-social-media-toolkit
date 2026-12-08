@@ -1,5 +1,9 @@
 # Social Media Toolkit + Instagram Media Sorter (Firefox)
 
+Auto-Liker-Einstellungen werden lokal gespeichert. Firefox Sync ist nur mit optionaler Datenfreigabe möglich.
+
+Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
+
 [English](README.md) | [Datenschutz](PRIVACY.md) | [Sicherheit](SECURITY.md) | [Changelog](CHANGELOG.md)
 
 Version 2.9.18; Zusammenschluss der gelieferten Social Media Toolkit 2.6.108 und Instagram Media Sorter 1.0.27.
