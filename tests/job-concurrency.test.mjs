@@ -7,30 +7,30 @@ const source = await readFile(new URL('../background.js',import.meta.url),'utf8'
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};}
 async function setup(){
-  const state={blockList:[]}, requests=[], alarms=[], cookieQueries=[], listeners=[];
+  const state={blockList:[]}, session={}, requests=[], alarms=[], cookieQueries=[], listeners=[];
   const event=()=>({addListener(){}});
   const browser={
-    storage:{local:{async get(key){await tick();if(typeof key==='string')return {[key]:structuredClone(state[key])};return {...key,...structuredClone(state)};},async set(value){await tick();Object.assign(state,structuredClone(value));}},sync:{get:async d=>d},onChanged:event()},
+    storage:{local:{async get(key){await tick();if(typeof key==='string')return {[key]:structuredClone(state[key])};return {...key,...structuredClone(state)};},async set(value){await tick();Object.assign(state,structuredClone(value));}},sync:{get:async d=>d},session:{async get(key){return {[key]:session[key]};},async set(value){Object.assign(session,value);}},onChanged:event()},
     alarms:{clear:async()=>true,create:async(name,info)=>{alarms.push(info.when);},onAlarm:event()},
     runtime:{onMessage:{addListener(fn){listeners.push(fn);}},onStartup:event(),onInstalled:event()},
     cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
   };
-  const api=platform=>username=>{const wait=deferred();requests.push({platform,username,...wait});return wait.promise;};
-  const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,setTimeout:()=>1,clearTimeout(){},SocialMediaBlockApi:{blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
+  const api=platform=>(username,context)=>{const wait=deferred();requests.push({platform,username,context,...wait});return wait.promise;};
+  const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,setTimeout:()=>1,clearTimeout(){},SocialMediaBlockApi:{prepareJobContext:async(platform,initiatingTabId)=>{if(!Number.isInteger(initiatingTabId))throw new Error('No start tab');return {tabId:initiatingTabId,cookieStoreId:'firefox-container-1',windowId:1};},blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
   vm.runInContext(source,ctx);await tick();await tick();await tick();
   const run=expr=>vm.runInContext(expr,ctx);
   const waitFor=async n=>{for(let i=0;i<100&&requests.length<n;i++)await tick();assert.equal(requests.length,n);};
-  return {state,requests,alarms,run,waitFor,cookieQueries,receive:(message,sender)=>listeners[0](message,sender)};
+  return {state,session,requests,alarms,run,waitFor,cookieQueries,receive:(message,sender)=>listeners[0](message,sender)};
 }
 test('stop while API call pending never resurrects job or removes queued username',async()=>{
-  const e=await setup();await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000)');
+  const e=await setup();await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000,7)');
   const running=e.run('processQueue()');await e.waitFor(1);await e.run('stopJob()');
   const stopped=structuredClone(e.state.job);e.requests[0].resolve({type:'blocked',message:'late'});await running;
   assert.deepEqual(e.state.job,stopped);assert.equal(e.state.job.status,'stopped');assert.equal(e.state.blockList.length,1);
 });
 test('new job replaces old job while old API call pending',async()=>{
-  const e=await setup();await e.run('startJob("instagram",["alpha"],1000)');const running=e.run('processQueue()');await e.waitFor(1);
-  await e.run('startJob("twitch",["beta"],1000)');const nextId=e.state.job.id;e.requests[0].resolve({type:'feedbackRequired',message:'late'});await running;
+  const e=await setup();await e.run('startJob("instagram",["alpha"],1000,8)');const running=e.run('processQueue()');await e.waitFor(1);
+  await e.run('startJob("twitch",["beta"],1000,9)');const nextId=e.state.job.id;e.requests[0].resolve({type:'feedbackRequired',message:'late'});await running;
   assert.equal(e.state.job.id,nextId);assert.equal(e.state.job.platform,'twitch');assert.equal(e.state.job.mode,'api');assert.equal(e.state.job.stats.total,0);
   const next=e.run('processQueue()');await e.waitFor(2);assert.equal(e.requests[1].username,'beta');e.requests[1].resolve({type:'blocked',message:'success'});await next;assert.equal(e.state.job.status,'done');
 });
@@ -42,7 +42,7 @@ test('concurrent add/remove/clear preserve other platforms and reject invalid in
   await assert.rejects(e.run('mutateBlockList("__proto__","u","add")'),/Invalid/);
 });
 test('persisted active lock re-arms a wakeup instead of stalling forever',async()=>{
- const e=await setup();await e.run('startJob("x",["alpha"],1000)');e.state.job.processingUsername='alpha';e.state.job.processingStartedAt=Date.now();
+ const e=await setup();await e.run('startJob("x",["alpha"],1000,7)');e.state.job.processingUsername='alpha';e.state.job.processingStartedAt=Date.now();
  const count=e.alarms.length;await e.run('processQueue()');assert.equal(e.requests.length,0);assert.equal(e.alarms.length,count+1);assert.ok(e.alarms.at(-1)>Date.now()+100000);
 });
 
@@ -69,4 +69,39 @@ test("TikTok CSRF lookup rejects other origins, frames and unknown cookie stores
   assert.equal(e.cookieQueries.length,1);
   assert.equal(e.cookieQueries[0].storeId,"firefox-container-2");
   assert.equal(e.cookieQueries[0].url,valid.url);
+});
+
+test("queued job persists its execution context across items",async()=>{
+  const e=await setup();
+  await e.run('startJob("x",["alpha","beta"],1000,7)');
+  const binding=structuredClone(e.state.job.executionContext);
+  assert.equal(binding.tabId,7);
+  assert.equal(binding.cookieStoreId,"firefox-container-1");
+  const first=e.run("processQueue()");await e.waitFor(1);
+  assert.deepEqual(e.requests[0].context,binding);
+  e.requests[0].resolve({type:"blocked",message:"ok"});await first;
+  const second=e.run("processQueue()");await e.waitFor(2);
+  assert.deepEqual(e.requests[1].context,binding);
+  e.requests[1].resolve({type:"blocked",message:"ok"});await second;
+  assert.equal(e.state.job.status,"done");
+});
+
+test("browser-session loss stops a job without dispatching or dropping its queue",async()=>{
+  const e=await setup();
+  await e.run('startJob("x",["alpha"],1000,7)');
+  for(const key of Object.keys(e.session))delete e.session[key];
+  await e.run("processQueue()");
+  assert.equal(e.requests.length,0);
+  assert.equal(e.state.job.status,"stopped");
+  assert.deepEqual(e.state.job.queue,["alpha"]);
+});
+
+test("legacy unbound jobs stop instead of selecting another account",async()=>{
+  const e=await setup();
+  await e.run('startJob("x",["alpha"],1000,7)');
+  delete e.state.job.executionContext;
+  await e.run("processQueue()");
+  assert.equal(e.requests.length,0);
+  assert.equal(e.state.job.status,"stopped");
+  assert.deepEqual(e.state.job.queue,["alpha"]);
 });
