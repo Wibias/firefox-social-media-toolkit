@@ -16,10 +16,12 @@ jobs:
       - run: node --version
       - name: Run all JavaScript regression tests
         run: |
+          failed=0
           for file in tests/*.mjs; do
             echo "Testing $file"
-            node --test "$file" || exit 1
+            node --test "$file" || failed=1
           done
+          exit "$failed"
       - name: Verify reproducible unsigned package
         run: |
           python3 scripts/build_xpi.py --output-dir "${RUNNER_TEMP}/xpi-first"
