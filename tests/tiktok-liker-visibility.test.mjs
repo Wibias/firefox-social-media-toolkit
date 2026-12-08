@@ -28,7 +28,7 @@ test("auto-liker cancels pending action while hidden and reschedules only on vis
   const sandbox = vm.createContext({
     document, window: { innerHeight: 500 }, location: { href: "https://www.tiktok.com/video/1" },
     browser: { storage: { sync: { get: async () => ({enabled:true, delaySeconds:3}) }, onChanged: { addListener() {} } },
-      runtime: { sendMessage: async () => {}, onMessage: { addListener() {} } } },
+      runtime: { sendMessage: async message => message.type === "get-liker-settings" ? {enabled:true, delaySeconds:3} : undefined, onMessage: { addListener() {} } } },
     MutationObserver: class { observe() {} },
     requestAnimationFrame: () => {},
     setInterval: () => 1,
