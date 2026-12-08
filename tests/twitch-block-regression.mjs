@@ -16,9 +16,10 @@ function jsonResponse(json, status = 200) {
 }
 
 function setup(options = {}) {
-  const tabs = (options.tabs || []).map((tab) => ({ status: "complete", ...tab }));
+  const tabs = (options.tabs || []).map((tab) => ({ status: "complete", cookieStoreId: "firefox-default", ...tab }));
   const created = [];
   const calls = [];
+  const cookieQueries = [];
   const cookies = options.cookies || [
     { name: "auth-token", value: options.token === undefined ? "token-1" : options.token, domain: ".twitch.tv", path: "/" },
   ];
@@ -32,15 +33,19 @@ function setup(options = {}) {
         return tab;
       },
       create: async ({ url, active }) => {
-        const tab = { id: 1000 + created.length, url, active, status: "complete" };
+        const tab = { id: 1000 + created.length, url, active, status: "complete", cookieStoreId: "firefox-default" };
         created.push(tab);
         tabs.push(tab);
         return tab;
       },
     },
     cookies: {
-      getAll: async () => (options.noCookies ? [] : cookies),
-      getAllCookieStores: async () => [{ id: "default" }],
+      getAll: async (query) => {
+        cookieQueries.push(query);
+        if (options.cookiesByStore) return options.cookiesByStore[query.storeId] || [];
+        return options.noCookies ? [] : cookies;
+      },
+      getAllCookieStores: async () => [{ id: "firefox-default" }, { id: "firefox-container-1" }],
     },
   };
 
@@ -85,7 +90,7 @@ function setup(options = {}) {
   };
   context.globalThis = context;
   vm.runInNewContext(readFileSync(file, "utf8"), context, { filename: file });
-  return { api: context.SocialMediaBlockApi, tabs, created, calls };
+  return { api: context.SocialMediaBlockApi, tabs, created, calls, cookieQueries };
 }
 
 test("Twitch opens a background tab and blocks through GQL", async () => {
@@ -175,4 +180,42 @@ test("URL-encoded Twitch tokens are normalized before use", async () => {
   await env.api.blockTwitchUser("some_user");
   const lookup = env.calls[0];
   assert.equal(lookup.init.headers.Authorization, "OAuth token-9");
+});
+
+test("Twitch never borrows a login from another cookie store", async () => {
+  const env = setup({
+    tabs: [{ id: 5, url: "https://www.twitch.tv/", cookieStoreId: "firefox-container-1" }],
+    cookiesByStore: {
+      "firefox-default": [{ name: "auth-token", value: "other-account", domain: ".twitch.tv", path: "/" }],
+      "firefox-container-1": [],
+    },
+  });
+  const response = await env.api.blockTwitchUser("some_user");
+  assert.equal(response.type, "login");
+  assert.equal(env.calls.length, 0);
+  assert.equal(env.cookieQueries.length, 1);
+  assert.equal(env.cookieQueries[0].storeId, "firefox-container-1");
+});
+
+test("Twitch uses the selected container account when it is signed in", async () => {
+  const env = setup({
+    tabs: [{ id: 5, url: "https://www.twitch.tv/", cookieStoreId: "firefox-container-1" }],
+    cookiesByStore: {
+      "firefox-default": [{ name: "auth-token", value: "other-account", domain: ".twitch.tv", path: "/" }],
+      "firefox-container-1": [{ name: "auth-token", value: "selected-account", domain: ".twitch.tv", path: "/" }],
+    },
+  });
+  const response = await env.api.blockTwitchUser("some_user");
+  assert.equal(response.type, "blocked");
+  assert.ok(env.calls.every(call => call.init.headers.Authorization === "OAuth selected-account"));
+  assert.equal(env.cookieQueries.length, 1);
+  assert.equal(env.cookieQueries[0].storeId, "firefox-container-1");
+});
+
+test("Twitch fails closed when tab cookie store is unknown", async () => {
+  const env = setup({ tabs: [{ id: 5, url: "https://www.twitch.tv/", cookieStoreId: null }] });
+  const response = await env.api.blockTwitchUser("some_user");
+  assert.equal(response.type, "login");
+  assert.equal(env.calls.length, 0);
+  assert.equal(env.cookieQueries.length, 0);
 });
