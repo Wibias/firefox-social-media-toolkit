@@ -1,0 +1,59 @@
+.ttbb-comment-header {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 4px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.ttbb-comment-header [data-e2e^="comment-username"] {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.ttbb-comment-header .ttbb-add-btn {
+  display: inline-flex !important;
+  align-items: center;
+  align-self: center !important;
+  margin-left: auto !important;
+  padding: 2px 8px;
+  border: 1px solid rgba(254, 44, 85, 0.55);
+  border-radius: 999px;
+  background: rgba(254, 44, 85, 0.12);
+  color: #fe2c55;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  vertical-align: middle;
+  position: relative;
+  z-index: 2147483646;
+  flex: 0 0 auto !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.ttbb-add-btn:hover {
+  background: rgba(254, 44, 85, 0.22);
+}
+
+.ttbb-add-btn.ttbb-added {
+  border-color: rgba(37, 211, 102, 0.65);
+  background: rgba(37, 211, 102, 0.14);
+  color: #25d366;
+}
+
+.ttbb-add-btn.ttbb-added:hover {
+  background: rgba(37, 211, 102, 0.24);
+}
+
+[class*="DivCommentContentContainer"] > .ttbb-comment-header,
+[class*="CommentContentContainer"] > .ttbb-comment-header {
+  flex: 1 1 auto !important;
+}

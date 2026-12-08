@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Blob Media Viewer</title>
+    <link rel="stylesheet" href="viewer.css">
+  </head>
+  <body>
+    <main id="viewer" class="viewer">
+      <div id="media-stage" class="media-stage" hidden></div>
+      <p id="status" class="status">Loading full-size media…</p>
+    </main>
+    <nav id="zoom-controls" class="zoom-controls" aria-label="Media controls" hidden>
+      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <output id="zoom-level" aria-live="polite">Fit</output>
+      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button id="zoom-reset" type="button">Reset</button>
+      <span id="volume-controls" class="volume-controls" hidden>
+        <button id="volume-mute" type="button" aria-label="Mute" aria-pressed="false">Mute</button>
+        <input id="volume-slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume" />
+      </span>
+    </nav>
+    <aside id="debug-panel" class="debug-panel" aria-live="polite" hidden>
+      <strong>Blob viewer debug · press D to hide</strong>
+      <pre id="debug-log" class="debug-log"></pre>
+    </aside>
+    <script src="zoom-state.js"></script>
+    <script src="viewer.js"></script>
+  </body>
+</html>

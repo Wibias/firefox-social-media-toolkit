@@ -1,0 +1,233 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #020617;
+  color: #e0f2fe;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  align-items: center;
+  background: radial-gradient(circle at top, #172554, #020617 62%);
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.viewer {
+  align-items: center;
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+}
+
+.media-stage {
+  cursor: default;
+  inset: 0;
+  overflow: hidden;
+  position: absolute;
+  touch-action: none;
+}
+
+.media-stage.is-pannable {
+  cursor: -moz-grab !important;
+  cursor: grab !important;
+}
+
+.media-stage.is-dragging {
+  cursor: -moz-grabbing !important;
+  cursor: grabbing !important;
+}
+
+.media-stage.is-pannable .media-wrap,
+.media-stage .media-wrap.is-pannable {
+  cursor: -moz-grab !important;
+  cursor: grab !important;
+}
+
+.media-stage.is-dragging .media-wrap,
+.media-stage .media-wrap.is-dragging {
+  cursor: -moz-grabbing !important;
+  cursor: grabbing !important;
+}
+
+/* Transform the wrapper, never the <video> — Firefox often freezes
+   transformed video frames while audio keeps playing. */
+.media-stage .media-wrap {
+  display: block;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform-origin: center;
+  user-select: none;
+}
+
+.media-stage .media-wrap img,
+.media-stage .media-wrap video {
+  display: block;
+  height: 100%;
+  max-height: none;
+  max-width: none;
+  width: 100%;
+  user-select: none;
+}
+
+.media-stage .media-wrap video {
+  background: #000;
+}
+
+.zoom-controls {
+  align-items: center;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(2, 6, 23, 0.4);
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+  position: fixed;
+  right: 16px;
+  top: 16px;
+  z-index: 2;
+}
+
+.zoom-controls button {
+  background: #38bdf8;
+  border: 0;
+  border-radius: 8px;
+  color: #082f49;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 750;
+  min-width: 34px;
+  padding: 7px 9px;
+}
+
+.zoom-controls button:hover {
+  background: #7dd3fc;
+}
+
+.zoom-controls button:focus-visible {
+  outline: 3px solid #fef08a;
+  outline-offset: 2px;
+}
+
+.zoom-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.zoom-controls output {
+  color: #e0f2fe;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+  min-width: 48px;
+  text-align: center;
+}
+
+.volume-controls {
+  align-items: center;
+  border-left: 1px solid rgba(125, 211, 252, 0.35);
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 2px;
+  padding-left: 8px;
+}
+
+.volume-controls[hidden] {
+  display: none;
+}
+
+.volume-controls button {
+  min-width: 62px;
+}
+
+.volume-controls input[type="range"] {
+  accent-color: #38bdf8;
+  cursor: pointer;
+  height: 18px;
+  margin: 0;
+  width: 88px;
+}
+
+.volume-controls input[type="range"]:focus-visible {
+  outline: 3px solid #fef08a;
+  outline-offset: 2px;
+}
+
+.debug-panel {
+  background: rgba(2, 6, 23, 0.94);
+  border: 1px solid rgba(125, 211, 252, 0.65);
+  border-radius: 10px;
+  bottom: 16px;
+  box-shadow: 0 10px 30px rgba(2, 6, 23, 0.45);
+  color: #bae6fd;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+  left: 16px;
+  max-height: min(45vh, 360px);
+  max-width: min(92vw, 720px);
+  overflow: hidden;
+  padding: 9px 11px;
+  pointer-events: none;
+  position: fixed;
+  white-space: normal;
+  z-index: 3;
+}
+
+.debug-log {
+  margin: 7px 0 0;
+  max-height: min(38vh, 310px);
+  overflow: auto;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.status {
+  color: #bae6fd;
+  font-size: 16px;
+  margin: 0;
+  max-width: 36rem;
+  text-align: center;
+  z-index: 1;
+}
+
+.status.error {
+  color: #fecaca;
+}
+
+.seek-hint {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #bae6fd;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.seek-hint[hidden] {
+  display: none;
+}
+
+.media-stage[hidden],
+.status[hidden],
+.zoom-controls[hidden],
+.debug-panel[hidden] {
+  display: none;
+}

@@ -1,0 +1,158 @@
+{
+  "manifest_version": 3,
+  "name": "Social Media Toolkit",
+  "version": "2.9.18",
+  "description": "Instagram, X, TikTok und Twitch: Moderation, Media Sorter, Auto-Liker und optionaler Media Viewer f\u00fcr Websites.",
+  "permissions": [
+    "storage",
+    "cookies",
+    "alarms",
+    "tabs",
+    "scripting",
+    "activeTab",
+    "webRequest",
+    "webRequestBlocking"
+  ],
+  "host_permissions": [
+    "*://*.instagram.com/*",
+    "*://instagram.com/*",
+    "*://*.x.com/*",
+    "*://x.com/*",
+    "*://*.twitter.com/*",
+    "*://twitter.com/*",
+    "*://*.tiktok.com/*",
+    "*://tiktok.com/*",
+    "*://*.twitch.tv/*",
+    "*://twitch.tv/*"
+  ],
+  "optional_host_permissions": [
+    "*://*.instagram.com/*",
+    "*://instagram.com/*",
+    "*://*.x.com/*",
+    "*://x.com/*",
+    "*://*.twitter.com/*",
+    "*://twitter.com/*",
+    "*://*.tiktok.com/*",
+    "*://tiktok.com/*",
+    "*://*.twitch.tv/*",
+    "*://twitch.tv/*",
+    "*://*/*"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Social Media Toolkit",
+    "default_icon": {
+      "48": "icons/icon-48.svg",
+      "96": "icons/icon-96.svg"
+    }
+  },
+  "icons": {
+    "48": "icons/icon-48.svg",
+    "96": "icons/icon-96.svg"
+  },
+  "background": {
+    "scripts": [
+      "lib/block-api.js",
+      "background.js",
+      "media-viewer/lib/site-settings.js",
+      "media-viewer/background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.instagram.com/*",
+        "*://instagram.com/*"
+      ],
+      "js": [
+        "content/blocker.js",
+        "content/ig-manual-block.js",
+        "lib/grid-sort.js",
+        "lib/ig-metrics-loader.js",
+        "content/media-sorter.js"
+      ],
+      "css": [
+        "lib/comments.css",
+        "content/media-sorter.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.x.com/*",
+        "*://*.twitter.com/*"
+      ],
+      "js": [
+        "content/x-blocker.js"
+      ],
+      "css": [
+        "lib/x-blocker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.tiktok.com/*",
+        "*://tiktok.com/*"
+      ],
+      "js": [
+        "content/tiktok-block-core.js",
+        "content/tiktok-bridge.js",
+        "content/tiktok-liker.js",
+        "content/tiktok-blocker.js"
+      ],
+      "css": [
+        "lib/tiktok-comments.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.twitch.tv/*",
+        "*://twitch.tv/*"
+      ],
+      "js": [
+        "content/twitch-blocker.js"
+      ],
+      "css": [
+        "lib/twitch-blocker.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.instagram.com/*",
+        "*://instagram.com/*"
+      ],
+      "js": [
+        "lib/grid-sort.js",
+        "content/ig-metrics-observer.js"
+      ],
+      "css": [],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "social-media-blocker@local",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "media-viewer/bridge/page-bridge.js",
+        "media-viewer/lib/instagram-media-versions.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

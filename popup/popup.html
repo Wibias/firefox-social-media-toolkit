@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="popup.css">
+  <title>Social Media Toolkit</title>
+</head>
+<body data-platform="instagram">
+  <header>
+    <h1>Social Media Toolkit</h1>
+    <p class="subtitle">Moderationswerkzeuge für Instagram, X, TikTok und Twitch</p>
+    <a class="media-viewer-nav" href="../media-viewer/popup/popup.html">Media Viewer öffnen ↗</a>
+  </header>
+
+  <section class="platform-switch">
+    <button type="button" class="platform-btn active" data-platform="instagram" aria-pressed="true">Instagram</button>
+    <button type="button" class="platform-btn" data-platform="x" aria-pressed="false">X</button>
+    <button type="button" class="platform-btn" data-platform="tiktok" aria-pressed="false">TikTok</button>
+    <button type="button" class="platform-btn" data-platform="twitch" aria-pressed="false">Twitch</button>
+  </section>
+
+  <section id="permission-banner" class="permission-banner" role="alert" hidden>
+    <p id="permission-copy" class="permission-copy"></p>
+    <button type="button" id="permission-btn" class="primary small">Zugriff erlauben</button>
+  </section>
+
+  <nav id="instagram-submenus" class="tiktok-submenus">
+    <button type="button" class="instagram-submenu-btn submenu-btn active" data-tab="blocker" aria-pressed="true">Bulk Blocker</button>
+    <button type="button" class="instagram-submenu-btn submenu-btn" data-tab="media-sorter" aria-pressed="false">Media Sorter</button>
+  </nav>
+
+  <nav id="tiktok-submenus" class="tiktok-submenus" hidden>
+    <button type="button" class="submenu-btn active" data-tab="blocker">Bulk Blocker</button>
+    <button type="button" class="submenu-btn" data-tab="liker">Auto-Liker</button>
+  </nav>
+
+  <section id="panel-media-sorter" class="platform-panel" hidden>
+    <section class="setting">
+      <label class="toggle-row" for="media-sorter-enabled">
+        <span class="label-text">Auf Profilseiten aktiv</span>
+        <input type="checkbox" id="media-sorter-enabled" checked />
+        <span class="toggle-switch"></span>
+      </label>
+      <p class="hint">Zeigt die Sortierleiste direkt über dem Instagram-Profilraster.</p>
+    </section>
+    <section class="setting">
+      <label for="media-sorter-filter">Medientyp</label>
+      <select id="media-sorter-filter" class="media-sorter-select">
+        <option value="all">Alle Beiträge</option>
+        <option value="photo">Fotos und Karussells</option>
+        <option value="video">Videos und Reels</option>
+      </select>
+    </section>
+    <section class="setting">
+      <label for="media-sorter-sort">Sortierung</label>
+      <select id="media-sorter-sort" class="media-sorter-select">
+        <option value="newest">Neueste zuerst</option>
+        <option value="oldest">Älteste zuerst</option>
+        <option value="likes">Meiste Likes</option>
+        <option value="comments">Meiste Kommentare</option>
+        <option value="views">Meiste Views</option>
+      </select>
+    </section>
+    <section class="setting sorter-help" aria-labelledby="media-sorter-toolbar-title">
+      <h2 id="media-sorter-toolbar-title">Steuerleiste auf Instagram</h2>
+      <p class="hint">Sortiere geladene Beiträge nach Datum, Likes, Kommentaren oder Views. Fehlende Werte stehen am Ende; die Leiste zeigt die Datenabdeckung. „Alle laden“ holt weitere Profilbeiträge, „Abbrechen“ beendet das Laden.</p>
+    </section>
+    <button id="media-sorter-reset" type="button" class="secondary small">Sortierer zurücksetzen</button>
+    <details class="sorter-import" id="media-sorter-import-details">
+      <summary>Einstellungen der alten Sorter-Erweiterung übernehmen</summary>
+      <p class="hint">Die frühere eigenständige Erweiterung hat einen getrennten Firefox-Speicher. Kopiere ihre Einstellungen als JSON hierher, um Aktivierung, Medientyp und Sortierung zu übernehmen.</p>
+      <label for="media-sorter-import-json">Bisherige Einstellungen (JSON)</label>
+      <textarea id="media-sorter-import-json" rows="4" spellcheck="false" autocomplete="off" placeholder='{"instagramMediaSorterSettings":{"enabled":true,"filter":"photo","sort":"oldest"}}'></textarea>
+      <button id="media-sorter-import" type="button" class="secondary small">Einstellungen importieren</button>
+      <p class="sorter-import-status" id="media-sorter-import-status" role="status" aria-live="polite"></p>
+    </details>
+  </section>
+
+  <section id="panel-liker" class="platform-panel" hidden>
+    <section class="setting">
+      <label class="toggle-row" for="enabled">
+        <span class="label-text">Auto-Like aktiv</span>
+        <input type="checkbox" id="enabled" />
+        <span class="toggle-switch"></span>
+      </label>
+    </section>
+
+    <section class="setting">
+      <label for="delay">Verzögerung (Sekunden)</label>
+      <div class="delay-row">
+        <input type="range" id="delay" min="1" max="30" step="0.5" value="3" />
+        <output id="delay-value">3 s</output>
+      </div>
+      <p class="hint">Like erfolgt nach <span id="hint-seconds">3</span> ± 1 Sekunde.</p>
+    </section>
+
+    <section class="status" id="status-liker">
+      <span class="status-dot off" id="liker-dot"></span>
+      <span id="liker-status">Deaktiviert</span>
+    </section>
+  </section>
+
+  <section id="panel-blocker" class="platform-panel">
+    <section class="setting list-setting">
+      <div class="list-header">
+        <h2>Blockliste</h2>
+        <div class="list-meta">
+          <span id="list-count" class="list-count">0 Accounts</span>
+          <button type="button" id="clear-btn" class="list-clear" aria-label="Blockliste leeren" hidden>Leeren</button>
+        </div>
+      </div>
+      <ul id="block-list" class="block-list"></ul>
+      <p id="empty-list" class="empty-list">
+        <strong id="empty-list-title">Noch keine Konten</strong>
+        <span id="empty-list-hint">Füge Konten über das + an Instagram-Kommentaren hinzu.</span>
+      </p>
+    </section>
+
+    <section class="setting fast-mode-setting">
+      <label class="toggle-row" for="blocker-fast-mode">
+        <span class="label-text">Fast Mode</span>
+        <input type="checkbox" id="blocker-fast-mode" checked />
+        <span class="toggle-switch"></span>
+      </label>
+      <p class="hint">Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.</p>
+    </section>
+
+    <section class="setting delay-setting">
+      <label for="blocker-delay">Pause zwischen Accounts</label>
+      <div class="delay-row">
+        <input type="range" id="blocker-delay" min="0.5" max="10" step="0.5" value="3" />
+        <output id="blocker-delay-value">3 s</output>
+      </div>
+    </section>
+
+    <section class="actions">
+      <button type="button" id="start-btn" class="primary">Blockierung starten</button>
+      <button type="button" id="stop-btn" class="secondary" disabled>Stoppen</button>
+    </section>
+
+    <section class="status" id="status-blocker" role="status" aria-live="polite">
+      <span class="status-dot idle" id="blocker-dot"></span>
+      <div class="status-copy">
+        <span id="blocker-status">Bereit</span>
+        <span id="progress-text" class="progress-text"></span>
+      </div>
+      <span class="mode-chip" id="blocker-mode" hidden>Manuell</span>
+    </section>
+
+    <section class="stats" id="stats-panel" aria-label="Blockier-Statistik" hidden>
+      <span><strong id="stat-blocked">0</strong> blockiert</span>
+      <span><strong id="stat-already">0</strong> bereits</span>
+      <span><strong id="stat-errors">0</strong> Fehler</span>
+      <span><strong id="stat-skipped">0</strong> übersprungen</span>
+    </section>
+  </section>
+
+  <details class="note" id="footer-details">
+    <summary>Hinweis zur Ausführung</summary>
+    <p id="footer-note">Läuft im Hintergrund über Session-APIs und nutzt bei Bedarf einen Instagram-Tab. Nach Extension-Updates Extension und Tab neu laden.</p>
+  </details>
+
+  <script src="../lib/platform-permissions.js"></script>
+  <script src="../lib/platform-detect.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

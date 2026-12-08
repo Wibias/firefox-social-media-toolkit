@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Blob Media Viewer</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="panel">
+      <a class="back-link" href="../../popup/popup.html">← Social Media Toolkit</a>
+      <p class="eyebrow">BLOB MEDIA VIEWER</p>
+      <h1>Full-size media</h1>
+
+      <section class="site-card" id="site-card">
+        <div class="site-row">
+          <div>
+            <p class="site-label">This site</p>
+            <p class="site-host" id="site-host">—</p>
+          </div>
+          <label class="toggle-row" for="site-enabled">
+            <span class="visually-hidden">Enable on this site</span>
+            <input type="checkbox" id="site-enabled" disabled />
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+        <label class="subdomain-row" for="include-subdomains">
+          <input type="checkbox" id="include-subdomains" disabled />
+          <span>Include subdomains</span>
+        </label>
+        <p class="site-note" id="site-note">Off everywhere until you enable a domain.</p>
+      </section>
+
+      <section class="site-card">
+        <div class="site-row">
+          <div>
+            <p class="site-label">All websites</p>
+            <p class="debug-note">Blob buttons and the image ↗ on every http(s) page. Firefox asks for access once.</p>
+          </div>
+          <label class="toggle-row" for="all-sites">
+            <span class="visually-hidden">Enable on all websites</span>
+            <input type="checkbox" id="all-sites" />
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+      </section>
+
+      <p id="summary" class="summary">Scanning the current page…</p>
+      <button id="open-all" class="primary" type="button" disabled>Open all in new tabs</button>
+      <p class="hint">On enabled sites, use the ↗ button beside each blob image or video. Shortcut: Alt+Shift+I for the first one.</p>
+
+      <label class="debug-row" for="extract-debug">
+        <span>
+          <span class="site-label">Extract debug</span>
+          <span class="debug-note">Show progress details + console logs</span>
+        </span>
+        <span class="toggle-row">
+          <input type="checkbox" id="extract-debug" />
+          <span class="toggle-switch"></span>
+        </span>
+      </label>
+
+      <label class="debug-row" for="tiktok-early-tracing">
+        <span><span class="site-label">TikTok early media tracing</span>
+        <span class="debug-note">Off: playback-safe, on-demand extraction without MSE tracing. On: early tracing (may disrupt playback). Reload TikTok after changing.</span></span>
+        <span class="toggle-row"><input type="checkbox" id="tiktok-early-tracing" /><span class="toggle-switch"></span></span>
+      </label>
+
+      <button id="refresh" class="secondary" type="button">Rescan page</button>
+
+      <section class="enabled-list" id="enabled-list-wrap" hidden>
+        <p class="site-label">Enabled domains</p>
+        <ul id="enabled-list"></ul>
+      </section>
+    <details class="migration">
+        <summary>Import / export settings</summary>
+        <p class="hint">Paste the old Blob Media Viewer settings JSON. Existing domains are retained. Firefox will request access to the imported domains.</p>
+        <label for="migration-json">Settings JSON</label>
+        <textarea id="migration-json" rows="4" spellcheck="false" placeholder='{"enabledSites":[],"extractDebug":false}'></textarea>
+        <button id="migration-import" class="secondary" type="button">Import settings</button>
+        <button id="migration-export" class="secondary" type="button">Show current settings JSON</button>
+        <p id="migration-status" role="status" aria-live="polite"></p>
+      </details>
+    </main>
+    <script src="../lib/site-settings.js"></script>
+    <script src="../lib/blob-image-utils.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

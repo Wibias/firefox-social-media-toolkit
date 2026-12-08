@@ -1,0 +1,169 @@
+.blob-image-viewer__control {
+  all: initial;
+  box-sizing: border-box !important;
+  font-family: system-ui, sans-serif !important;
+  position: absolute !important;
+  z-index: 2147483647 !important;
+}
+
+.blob-image-viewer__control {
+  align-items: center !important;
+  background: rgba(56, 189, 248, 0.75) !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  color: #082f49 !important;
+  cursor: pointer !important;
+  display: flex !important;
+  font-size: 0 !important;
+  font-weight: 750 !important;
+  height: 23px !important;
+  justify-content: center !important;
+  line-height: 0 !important;
+  padding: 0 !important;
+  pointer-events: auto !important;
+  width: 23px !important;
+}
+
+.blob-image-viewer__arrow {
+  display: block !important;
+  flex: 0 0 12px !important;
+  height: 12px !important;
+  width: 12px !important;
+}
+
+.blob-image-viewer__status {
+  display: none !important;
+  font-size: 14px !important;
+  font-weight: 750 !important;
+  line-height: 1 !important;
+}
+
+.blob-image-viewer__progress {
+  background: #0f172a !important;
+  border-radius: 3px !important;
+  display: none !important;
+  flex: 1 1 auto !important;
+  height: 11px !important;
+  overflow: hidden !important;
+  width: 100% !important;
+}
+
+.blob-image-viewer__progress-fill {
+  background: #38bdf8 !important;
+  display: block !important;
+  height: 100% !important;
+  /* Scale instead of width so the progress bar cannot trigger layout. */
+  transform: scaleX(var(--blob-progress, 0.04)) !important;
+  transform-origin: left center !important;
+  transition: transform 180ms linear !important;
+  width: 100% !important;
+}
+
+.blob-image-viewer__control[data-state="loading"] {
+  background: rgba(250, 204, 21, 0.92) !important;
+  height: 23px !important;
+  min-width: 72px !important;
+  padding: 0 5px !important;
+  width: 72px !important;
+}
+
+.blob-image-viewer__control[data-state="ok"],
+.blob-image-viewer__control[data-state="error"] {
+  font-size: 12px !important;
+  line-height: 1 !important;
+  min-width: 23px !important;
+  padding: 0 6px !important;
+  width: auto !important;
+}
+
+.blob-image-viewer__control[data-state="error"] {
+  max-width: 220px !important;
+}
+
+.blob-image-viewer__tip {
+  background: rgba(15, 23, 42, 0.96) !important;
+  border: 1px solid rgba(125, 211, 252, 0.75) !important;
+  border-radius: 6px !important;
+  color: #e0f2fe !important;
+  cursor: text !important;
+  display: block !important;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important;
+  font-size: 10px !important;
+  font-weight: 550 !important;
+  left: 0 !important;
+  line-height: 1.35 !important;
+  max-width: 280px !important;
+  padding: 6px 7px !important;
+  pointer-events: auto !important;
+  position: absolute !important;
+  top: calc(100% + 6px) !important;
+  user-select: text !important;
+  white-space: pre-wrap !important;
+  width: max-content !important;
+}
+
+.blob-image-viewer__control[data-state="error"] .blob-image-viewer__tip {
+  border-color: rgba(248, 113, 113, 0.8) !important;
+  color: #fecaca !important;
+}
+
+.blob-image-viewer__tip[hidden] {
+  display: none !important;
+}
+
+.blob-image-viewer__control[data-state="loading"] .blob-image-viewer__arrow,
+.blob-image-viewer__control[data-state="ok"] .blob-image-viewer__arrow,
+.blob-image-viewer__control[data-state="error"] .blob-image-viewer__arrow {
+  display: none !important;
+}
+
+.blob-image-viewer__control[data-state="loading"] .blob-image-viewer__progress {
+  display: block !important;
+}
+
+.blob-image-viewer__control[data-state="loading"] .blob-image-viewer__status {
+  display: none !important;
+}
+
+.blob-image-viewer__control[data-state="ok"] .blob-image-viewer__status,
+.blob-image-viewer__control[data-state="error"] .blob-image-viewer__status {
+  display: block !important;
+}
+
+.blob-image-viewer__control[data-state="ok"] {
+  background: rgba(74, 222, 128, 0.92) !important;
+}
+
+.blob-image-viewer__control[data-state="error"] {
+  background: rgba(248, 113, 113, 0.95) !important;
+  color: #450a0a !important;
+}
+
+.blob-image-viewer__control:hover {
+  background: rgba(125, 211, 252, 0.9) !important;
+}
+
+.blob-image-viewer__control[data-state="loading"]:hover {
+  background: rgba(250, 204, 21, 0.98) !important;
+}
+
+.blob-image-viewer__control[data-state="ok"]:hover {
+  background: rgba(74, 222, 128, 0.98) !important;
+}
+
+.blob-image-viewer__control[data-state="error"]:hover {
+  background: rgba(252, 165, 165, 0.98) !important;
+}
+
+.blob-image-viewer__control:focus-visible {
+  outline: 3px solid #fef08a !important;
+  outline-offset: 2px !important;
+}
+
+.blob-image-viewer__control:disabled {
+  cursor: progress !important;
+}
+
+.blob-image-viewer__control[hidden] {
+  display: none !important;
+}

@@ -1,0 +1,674 @@
+"use strict";
+
+const STORAGE_KEY = "job";
+const BLOCK_LIST_KEY = "blockList";
+const FAST_MODE_KEY = "blockerFastMode";
+const POPUP_PLATFORM_KEY = "popupLastPlatform";
+const BLOCKER_DEFAULTS = { [FAST_MODE_KEY]: true };
+const LIKER_DEFAULTS = { enabled: false, delaySeconds: 3 };
+
+const EMPTY_LIST_COPY = {
+  instagram: "Füge Konten über das + an Instagram-Kommentaren hinzu.",
+  x: "Füge Konten über das + an X-Tweets hinzu.",
+  tiktok: "Nutze „+ Block“ an TikTok-Kommentaren.",
+  twitch: "Füge Konten über das + an Twitch-Chatnachrichten hinzu.",
+};
+
+const FOOTER_COPY = {
+  instagram:
+    "Läuft im Hintergrund über Session-APIs und nutzt bei Bedarf einen Instagram-Tab. Nach Extension-Updates Extension und Tab neu laden.",
+  x: "Läuft im Hintergrund über Session-APIs. Ein X-Tab darf geöffnet bleiben. Nach Extension-Updates Extension und Tab neu laden.",
+  tiktok: "Läuft im Hintergrund über die TikTok-Session-API. Nach Extension-Updates Extension und Tab neu laden.",
+  twitch:
+    "Läuft im Hintergrund über die Twitch-GQL-Session und öffnet bei Bedarf einen Twitch-Tab. Nach Extension-Updates Extension und Tab neu laden.",
+};
+
+const FAST_MODE_HINT = {
+  instagram:
+    "Mindestens ca. 3 s Pause. Bei Rate-Limits greift automatisch der manuelle Modus.",
+  x: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",
+  tiktok: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",
+  twitch: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",
+};
+
+const PLATFORM_LABELS = {
+  instagram: "Instagram",
+  x: "X",
+  tiktok: "TikTok",
+  twitch: "Twitch",
+};
+
+const PLATFORM_HOSTS = {
+  instagram: "instagram.com",
+  x: "x.com",
+  tiktok: "tiktok.com",
+  twitch: "twitch.tv",
+};
+
+const instagramSubmenusEl = document.getElementById("instagram-submenus");
+const panelMediaSorterEl = document.getElementById("panel-media-sorter");
+const tiktokSubmenusEl = document.getElementById("tiktok-submenus");
+const permissionBannerEl = document.getElementById("permission-banner");
+const permissionCopyEl = document.getElementById("permission-copy");
+const permissionBtn = document.getElementById("permission-btn");
+const panelLikerEl = document.getElementById("panel-liker");
+const panelBlockerEl = document.getElementById("panel-blocker");
+const footerNoteEl = document.getElementById("footer-note");
+const fastModeHintEl = document.querySelector("#panel-blocker .hint");
+
+const blockListEl = document.getElementById("block-list");
+const emptyListEl = document.getElementById("empty-list");
+const emptyListHintEl = document.getElementById("empty-list-hint");
+const listCountEl = document.getElementById("list-count");
+const clearBtn = document.getElementById("clear-btn");
+const blockerFastModeEl = document.getElementById("blocker-fast-mode");
+const blockerDelayEl = document.getElementById("blocker-delay");
+const blockerDelayValueEl = document.getElementById("blocker-delay-value");
+const startBtn = document.getElementById("start-btn");
+const stopBtn = document.getElementById("stop-btn");
+const blockerDot = document.getElementById("blocker-dot");
+const blockerStatus = document.getElementById("blocker-status");
+const blockerModeEl = document.getElementById("blocker-mode");
+const progressTextEl = document.getElementById("progress-text");
+const statsPanelEl = document.getElementById("stats-panel");
+const statBlockedEl = document.getElementById("stat-blocked");
+const statAlreadyEl = document.getElementById("stat-already");
+const statErrorsEl = document.getElementById("stat-errors");
+const statSkippedEl = document.getElementById("stat-skipped");
+
+const enabledEl = document.getElementById("enabled");
+const delayEl = document.getElementById("delay");
+const delayValueEl = document.getElementById("delay-value");
+const hintSecondsEl = document.getElementById("hint-seconds");
+const likerDot = document.getElementById("liker-dot");
+const likerStatus = document.getElementById("liker-status");
+
+let activePlatform = "instagram";
+let instagramTab = "blocker";
+let tiktokTab = "blocker";
+let permissionCheckId = 0;
+let permissionAction = "grant";
+const autoRepairAttempts = new Set();
+
+async function getBlockList() {
+  const stored = await browser.storage.local.get(BLOCK_LIST_KEY);
+  return stored[BLOCK_LIST_KEY] || [];
+}
+
+function platformUsernames(entries, platform) {
+  return (entries || []).filter((entry) => entry?.platform === platform).map((entry) => entry.username);
+}
+
+async function getPlatformBlockList(platform) {
+  return platformUsernames(await getBlockList(), platform || activePlatform);
+}
+
+async function removeFromBlockList(username) {
+  return browser.runtime.sendMessage({ type: "block-list-mutate", platform: activePlatform, username, operation: "remove" });
+}
+async function clearBlockList() {
+  return browser.runtime.sendMessage({ type: "block-list-mutate", platform: activePlatform, operation: "clear" });
+}
+
+function updateBlockerDelay(seconds) {
+  const f = Number.isInteger(seconds) ? seconds : seconds.toFixed(1);
+  blockerDelayValueEl.textContent = f + " s";
+}
+
+function setRunningUi(isRunning) {
+  document.body.classList.toggle("job-running", isRunning);
+  startBtn.disabled = isRunning;
+  stopBtn.disabled = !isRunning;
+  blockerDelayEl.disabled = isRunning;
+  blockerFastModeEl.disabled = isRunning;
+  clearBtn.disabled = isRunning;
+  blockListEl.querySelectorAll("button").forEach((b) => { b.disabled = isRunning; });
+}
+
+function renderBlockList(list) {
+  blockListEl.innerHTML = "";
+  emptyListEl.hidden = list.length > 0;
+  clearBtn.hidden = list.length === 0;
+  listCountEl.textContent = list.length + " Account" + (list.length === 1 ? "" : "s");
+  for (const username of list) {
+    const item = document.createElement("li");
+    item.className = "block-list-item";
+    const name = document.createElement("span");
+    name.textContent = "@" + username;
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "remove-btn";
+    removeBtn.textContent = "\u00D7";
+    removeBtn.title = "Entfernen";
+    removeBtn.setAttribute("aria-label", "@" + username + " entfernen");
+    removeBtn.addEventListener("click", async () => {
+      await removeFromBlockList(username);
+      await refreshBlockList();
+    });
+    item.append(name, removeBtn);
+    blockListEl.appendChild(item);
+  }
+}
+
+function renderJob(job) {
+  if (!job) {
+    blockerDot.className = "status-dot idle";
+    blockerStatus.textContent = "Bereit";
+    progressTextEl.textContent = "";
+    statsPanelEl.hidden = true;
+    blockerModeEl.hidden = true;
+    setRunningUi(false);
+    return;
+  }
+  blockerModeEl.hidden = job.mode !== "manual";
+  statsPanelEl.hidden = false;
+  statBlockedEl.textContent = String(job.stats.blocked);
+  statAlreadyEl.textContent = String(job.stats.alreadyBlocked);
+  statErrorsEl.textContent = String(job.stats.errors);
+  statSkippedEl.textContent = String(job.stats.skipped);
+  const remaining = job.queue.length;
+  const processed = job.stats.total;
+  if (job.status === "running") {
+    blockerDot.className = "status-dot running";
+    blockerStatus.textContent = job.lastMessage || "Blockierung läuft…";
+    progressTextEl.textContent = "@" + (job.currentUsername || "?") + " · " + processed + " erledigt · " + remaining + " übrig";
+    setRunningUi(true);
+    return;
+  }
+  if (job.status === "done") {
+    blockerDot.className = "status-dot done";
+    blockerStatus.textContent = job.lastMessage || "Fertig";
+    progressTextEl.textContent = processed + " Accounts verarbeitet";
+    setRunningUi(false);
+    return;
+  }
+  if (job.status === "stopped") {
+    blockerDot.className = "status-dot stopped";
+    blockerStatus.textContent = job.lastMessage || "Gestoppt";
+    progressTextEl.textContent = processed + " Accounts verarbeitet";
+    setRunningUi(false);
+    return;
+  }
+  blockerDot.className = "status-dot idle";
+  blockerStatus.textContent = "Bereit";
+  progressTextEl.textContent = "";
+  setRunningUi(false);
+}
+
+async function refreshBlockList() {
+  renderBlockList(await getPlatformBlockList());
+}
+
+async function refreshBlockerJob() {
+  const stored = await browser.storage.local.get(STORAGE_KEY);
+  const job = stored[STORAGE_KEY] || null;
+  renderJob(job && job.platform === activePlatform ? job : null);
+}
+
+function updateLikerStatus(enabled) {
+  likerDot.classList.toggle("on", enabled);
+  likerDot.classList.toggle("off", !enabled);
+  likerStatus.textContent = enabled ? "Aktiv auf TikTok" : "Deaktiviert";
+}
+
+function updateLikerDelay(seconds) {
+  const f = Number.isInteger(seconds) ? seconds : seconds.toFixed(1);
+  delayValueEl.textContent = f + " s";
+  hintSecondsEl.textContent = f;
+}
+
+async function loadLikerSettings() {
+  const stored = await browser.storage.sync.get(LIKER_DEFAULTS);
+  enabledEl.checked = stored.enabled;
+  delayEl.value = stored.delaySeconds;
+  updateLikerDelay(stored.delaySeconds);
+  updateLikerStatus(stored.enabled);
+}
+
+function saveLikerSettings(partial) {
+  return browser.storage.sync.set(partial);
+}
+
+function notifyLikerTabs() {
+  browser.tabs.query({ url: "*://*.tiktok.com/*" }).then((tabs) => {
+    for (const tab of tabs) {
+      browser.tabs.sendMessage(tab.id, { type: "settings-updated" }).catch(() => {});
+    }
+  });
+}
+
+function syncPlatformUi() {
+  document.body.dataset.platform = activePlatform;
+  const isTikTok = activePlatform === "tiktok";
+  const isInstagram = activePlatform === "instagram";
+  instagramSubmenusEl.hidden = !isInstagram;
+  tiktokSubmenusEl.hidden = !isTikTok;
+  const showLiker = isTikTok && tiktokTab === "liker";
+  const showMediaSorter = isInstagram && instagramTab === "media-sorter";
+  panelLikerEl.hidden = !showLiker;
+  panelMediaSorterEl.hidden = !showMediaSorter;
+  panelBlockerEl.hidden = showLiker || showMediaSorter;
+  emptyListHintEl.textContent = EMPTY_LIST_COPY[activePlatform];
+  footerNoteEl.textContent = showMediaSorter
+    ? "Sortiert Profile lokal im Browser. Nach einem Update Instagram-Tabs neu laden."
+    : FOOTER_COPY[activePlatform];
+  if (fastModeHintEl) fastModeHintEl.textContent = FAST_MODE_HINT[activePlatform];
+  refreshPermissionBanner();
+}
+
+async function refreshPermissionBanner() {
+  const checkId = ++permissionCheckId;
+  const platform = activePlatform;
+  const [granted, probe] = await Promise.all([
+    SocialMediaPermissions.isGranted(platform).catch(() => false),
+    SocialMediaPermissions.probeOpenTabs(platform).catch(() => ({
+      supported: false,
+      tabCount: 0,
+      responsive: 0,
+    })),
+  ]);
+  if (checkId !== permissionCheckId || platform !== activePlatform) return;
+
+  if (!granted) {
+    permissionAction = "grant";
+    permissionBannerEl.hidden = false;
+    permissionCopyEl.textContent =
+      PLATFORM_LABELS[platform] + "-Zugriff fehlt. Ohne Freigabe erscheinen die +-Buttons nicht.";
+    permissionBtn.textContent = "Zugriff erlauben";
+    return;
+  }
+
+  if (probe.supported && probe.tabCount > 0 && probe.responsive === 0) {
+    if (!autoRepairAttempts.has(platform)) {
+      autoRepairAttempts.add(platform);
+      await repairInactivePlatform(platform);
+      return;
+    }
+    permissionAction = "reload";
+    permissionBannerEl.hidden = false;
+    permissionCopyEl.textContent =
+      PLATFORM_LABELS[platform] + "-Script ist noch nicht aktiv. Repariere den offenen Tab.";
+    permissionBtn.textContent = "Tab reparieren";
+    return;
+  }
+
+  permissionBannerEl.hidden = true;
+}
+
+async function repairInactivePlatform(platform) {
+  permissionAction = "reload";
+  permissionBannerEl.hidden = false;
+  permissionCopyEl.textContent = PLATFORM_LABELS[platform] + "-Script wird repariert…";
+  permissionBtn.textContent = "Reparatur läuft";
+  permissionBtn.disabled = true;
+
+  try {
+    const repaired = await SocialMediaPermissions.repairOpenTabs(platform);
+    if (platform !== activePlatform) return false;
+    if (repaired.tabCount === 0 || repaired.responsive > 0) {
+      permissionBannerEl.hidden = true;
+      return true;
+    }
+
+    if (repaired.error) {
+      console.warn("[Social Media Toolkit] Content-script repair failed:", {
+        error: repaired.error,
+        injected: repaired.injected,
+        tabCount: repaired.tabCount,
+        responsive: repaired.responsive,
+      });
+    }
+    permissionCopyEl.textContent =
+      PLATFORM_LABELS[platform] +
+      "-Script ist nach dem Neuladen noch nicht aktiv. Lade die " +
+      PLATFORM_LABELS[platform] +
+      "-Tabs einmal neu oder starte den Browser neu.";
+    permissionBtn.textContent = "Erneut versuchen";
+    return false;
+  } finally {
+    permissionBtn.disabled = false;
+  }
+}
+
+permissionBtn.addEventListener("click", async () => {
+  permissionBtn.disabled = true;
+  try {
+    if (permissionAction === "reload") {
+      await repairInactivePlatform(activePlatform);
+      return;
+    }
+    const granted = await SocialMediaPermissions.requestHostAccess(activePlatform);
+    if (!granted) {
+      const detail = SocialMediaPermissions.getLastRequestError?.() || "";
+      if (detail) console.warn("[Social Media Toolkit] Permission request failed:", detail);
+      permissionAction = "grant";
+      permissionBannerEl.hidden = false;
+      permissionCopyEl.textContent =
+        PLATFORM_LABELS[activePlatform] +
+        "-Zugriff wurde nicht erteilt. Öffne about:addons → Social Media Toolkit → Berechtigungen und erlaube " +
+        PLATFORM_HOSTS[activePlatform] + ".";
+      permissionBtn.textContent = "Erneut versuchen";
+      return;
+    }
+    await refreshPermissionBanner();
+  } catch (error) {
+    console.warn("[Social Media Toolkit] Permission request failed:", error);
+    permissionAction = "grant";
+    permissionBannerEl.hidden = false;
+    permissionCopyEl.textContent =
+      PLATFORM_LABELS[activePlatform] +
+      "-Freigabe konnte nicht angefordert werden. Öffne about:addons → Social Media Toolkit → Berechtigungen.";
+    permissionBtn.textContent = "Erneut versuchen";
+  } finally {
+    permissionBtn.disabled = false;
+  }
+});
+
+blockerDelayEl.addEventListener("input", () => {
+  updateBlockerDelay(parseFloat(blockerDelayEl.value));
+});
+
+blockerFastModeEl.addEventListener("change", async () => {
+  await browser.storage.local.set({ [FAST_MODE_KEY]: blockerFastModeEl.checked });
+});
+
+clearBtn.addEventListener("click", async () => {
+  await clearBlockList();
+  await refreshBlockList();
+});
+
+startBtn.addEventListener("click", async () => {
+  const permissionPromise = SocialMediaPermissions.requestAccess(activePlatform);
+
+  const usernames = await getPlatformBlockList();
+  if (!usernames.length) {
+    blockerDot.className = "status-dot stopped";
+    blockerStatus.textContent = "Blockliste ist leer.";
+    progressTextEl.textContent = "";
+    return;
+  }
+
+  let granted = true;
+  try {
+    granted = await permissionPromise;
+  } catch {
+    granted = true;
+  }
+  if (granted === false) {
+    blockerDot.className = "status-dot stopped";
+    const detail = SocialMediaPermissions.getLastRequestError?.() || "";
+    if (detail) console.warn("[Social Media Toolkit] Permission request failed:", detail);
+    blockerStatus.textContent =
+      "Kein Zugriff auf " + PLATFORM_HOSTS[activePlatform] +
+      ". Erlaube ihn im Add-on-Manager unter Berechtigungen.";
+    progressTextEl.textContent = "";
+    return;
+  }
+
+  const delayMs = Math.round(parseFloat(blockerDelayEl.value) * 1000);
+  try {
+    await browser.runtime.sendMessage({ type: "start-job", platform: activePlatform, usernames, delayMs });
+    await refreshBlockerJob();
+  } catch (error) {
+    blockerDot.className = "status-dot stopped";
+    blockerStatus.textContent = error.message || "Start fehlgeschlagen";
+  }
+});
+
+stopBtn.addEventListener("click", async () => {
+  await browser.runtime.sendMessage({ type: "stop-job" });
+  await refreshBlockerJob();
+});
+
+enabledEl.addEventListener("change", async () => {
+  const enabled = enabledEl.checked;
+  await saveLikerSettings({ enabled });
+  updateLikerStatus(enabled);
+  notifyLikerTabs();
+});
+
+delayEl.addEventListener("input", () => {
+  updateLikerDelay(parseFloat(delayEl.value));
+});
+
+delayEl.addEventListener("change", async () => {
+  const delaySeconds = parseFloat(delayEl.value);
+  await saveLikerSettings({ delaySeconds });
+  notifyLikerTabs();
+});
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local") return;
+  if (changes[BLOCK_LIST_KEY]) refreshBlockList();
+  if (changes[STORAGE_KEY]) {
+    const job = changes[STORAGE_KEY].newValue || null;
+    renderJob(job && job.platform === activePlatform ? job : null);
+  }
+});
+
+function setActivePlatform(platform, options = {}) {
+  const next = PLATFORM_LABELS[platform] ? platform : "instagram";
+  const persist = options.persist !== false;
+  activePlatform = next;
+  document.querySelectorAll(".platform-btn").forEach((button) => {
+    const isActive = button.dataset.platform === next;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+  });
+  syncPlatformUi();
+  const listReady = refreshBlockList();
+  const jobReady = refreshBlockerJob();
+  if (persist) {
+    browser.storage.local.set({ [POPUP_PLATFORM_KEY]: next }).catch(() => {});
+  }
+  return Promise.all([listReady, jobReady]);
+}
+
+document.querySelectorAll(".platform-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setActivePlatform(btn.dataset.platform));
+});
+
+document.querySelectorAll(".instagram-submenu-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    instagramTab = btn.dataset.tab;
+    document.querySelectorAll(".instagram-submenu-btn").forEach((item) => {
+      item.classList.toggle("active", item === btn);
+      item.setAttribute("aria-pressed", String(item === btn));
+    });
+    syncPlatformUi();
+  });
+});
+
+document.querySelectorAll("#tiktok-submenus .submenu-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    tiktokTab = btn.dataset.tab;
+    document.querySelectorAll(".submenu-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    syncPlatformUi();
+  });
+});
+
+async function loadBlockerSettings() {
+  const stored = await browser.storage.local.get(BLOCKER_DEFAULTS);
+  blockerFastModeEl.checked = stored[FAST_MODE_KEY] !== false;
+}
+
+function detectCurrentTabPlatform() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), 700);
+    try {
+      browser.tabs
+        .query({ active: true, currentWindow: true })
+        .then((tabs) => {
+          const url = tabs && tabs[0] ? tabs[0].url : "";
+          finish(globalThis.SocialMediaPlatforms?.forUrl(url) || null);
+        })
+        .catch(() => finish(null));
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+function withPopupTimeout(promise, timeoutMs, fallback) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(fallback), timeoutMs)),
+  ]);
+}
+
+// The popup follows the visible tab when it belongs to a supported site.
+// Otherwise it restores the last platform the user looked at.
+async function initializePlatform() {
+  try {
+    let stored = {};
+    try {
+      stored = await withPopupTimeout(
+        browser.storage.local.get(POPUP_PLATFORM_KEY).catch(() => ({})),
+        600,
+        {}
+      );
+    } catch {}
+    const remembered = PLATFORM_LABELS[stored[POPUP_PLATFORM_KEY]]
+      ? stored[POPUP_PLATFORM_KEY]
+      : "instagram";
+    const detected = await detectCurrentTabPlatform();
+    await setActivePlatform(detected || remembered, { persist: Boolean(detected) });
+  } finally {
+    document.body.classList.add("ui-ready");
+  }
+}
+
+syncPlatformUi();
+updateBlockerDelay(parseFloat(blockerDelayEl.value));
+loadLikerSettings();
+loadBlockerSettings();
+initializePlatform();
+
+
+// Instagram Media Sorter settings share this extension's local storage after
+// the merge. The old standalone extension has a separate storage namespace.
+const MEDIA_SORTER_KEY = "instagramMediaSorterSettings";
+const MEDIA_SORTER_DEFAULTS = { enabled: true, filter: "all", sort: "newest" };
+const mediaSorterEnabled = document.getElementById("media-sorter-enabled");
+const mediaSorterFilter = document.getElementById("media-sorter-filter");
+const mediaSorterSort = document.getElementById("media-sorter-sort");
+const mediaSorterReset = document.getElementById("media-sorter-reset");
+const mediaSorterImport = document.getElementById("media-sorter-import");
+const mediaSorterImportJson = document.getElementById("media-sorter-import-json");
+const mediaSorterImportStatus = document.getElementById("media-sorter-import-status");
+
+function normalizeMediaSorterSettings(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  return {
+    enabled: source.enabled !== false,
+    filter: source.filter === "carousel" ? "photo" :
+      (["all", "photo", "video"].includes(source.filter) ? source.filter : "all"),
+    sort: ["newest", "oldest", "likes", "comments", "views"].includes(source.sort) ? source.sort : "newest"
+  };
+}
+
+function parseLegacyMediaSorterSettings(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error("Ungültiges JSON. Bitte den vollständigen Einstellungswert kopieren.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Die Einstellungen müssen ein JSON-Objekt sein.");
+  }
+  const raw = Object.prototype.hasOwnProperty.call(parsed, MEDIA_SORTER_KEY)
+    ? parsed[MEDIA_SORTER_KEY] : parsed;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Keine gültigen Sorter-Einstellungen gefunden.");
+  }
+  const present = ["enabled", "filter", "sort"].filter((key) =>
+    Object.prototype.hasOwnProperty.call(raw, key));
+  if (present.length === 0) {
+    throw new Error("Keine Sorter-Einstellungen gefunden (enabled, filter, sort).");
+  }
+  if (present.includes("enabled") && typeof raw.enabled !== "boolean") {
+    throw new Error("enabled muss true oder false sein.");
+  }
+  if (present.includes("filter") && !["all", "photo", "video", "carousel"].includes(raw.filter)) {
+    throw new Error("Unbekannter Medientyp: nur all, photo, video oder carousel.");
+  }
+  if (present.includes("sort") && !["newest", "oldest", "likes", "comments", "views"].includes(raw.sort)) {
+    throw new Error("Unbekannte Sortierung: newest, oldest, likes, comments oder views.");
+  }
+  // Only whitelisted fields are persisted. Arbitrary imported JSON is ignored.
+  return normalizeMediaSorterSettings(raw);
+}
+
+function renderMediaSorterSettings(settings) {
+  mediaSorterEnabled.checked = settings.enabled;
+  mediaSorterFilter.value = settings.filter;
+  mediaSorterSort.value = settings.sort;
+}
+
+async function loadMediaSorterSettings() {
+  const stored = await browser.storage.local.get(MEDIA_SORTER_KEY);
+  renderMediaSorterSettings(normalizeMediaSorterSettings(stored[MEDIA_SORTER_KEY]));
+}
+
+// Serialize edits so rapid changes to filter and sort do not overwrite each other.
+let mediaSorterWrite = Promise.resolve();
+function updateMediaSorterSettings(field, value) {
+  mediaSorterWrite = mediaSorterWrite.catch(() => {}).then(async () => {
+    const stored = await browser.storage.local.get(MEDIA_SORTER_KEY);
+    const next = normalizeMediaSorterSettings(stored[MEDIA_SORTER_KEY]);
+    next[field] = value;
+    await browser.storage.local.set({ [MEDIA_SORTER_KEY]: next });
+  });
+  return mediaSorterWrite;
+}
+
+mediaSorterEnabled.addEventListener("change", () =>
+  updateMediaSorterSettings("enabled", mediaSorterEnabled.checked));
+mediaSorterFilter.addEventListener("change", () =>
+  updateMediaSorterSettings("filter", mediaSorterFilter.value));
+mediaSorterSort.addEventListener("change", () =>
+  updateMediaSorterSettings("sort", mediaSorterSort.value));
+mediaSorterReset.addEventListener("click", () => {
+  mediaSorterWrite = mediaSorterWrite.catch(() => {}).then(async () => {
+    await browser.storage.local.remove(MEDIA_SORTER_KEY);
+    renderMediaSorterSettings({ ...MEDIA_SORTER_DEFAULTS });
+    mediaSorterImportStatus.textContent = "Sortierer auf Standardwerte zurückgesetzt.";
+  }).catch(() => {
+    mediaSorterImportStatus.textContent = "Zurücksetzen fehlgeschlagen.";
+  });
+});
+mediaSorterImport.addEventListener("click", () => {
+  let imported;
+  try {
+    imported = parseLegacyMediaSorterSettings(mediaSorterImportJson.value.trim());
+  } catch (error) {
+    mediaSorterImportStatus.textContent = error.message;
+    return;
+  }
+  mediaSorterImport.disabled = true;
+  mediaSorterImportStatus.textContent = "Importiere Einstellungen …";
+  mediaSorterWrite = mediaSorterWrite.catch(() => {}).then(async () => {
+    await browser.storage.local.set({ [MEDIA_SORTER_KEY]: imported });
+    renderMediaSorterSettings(imported);
+    mediaSorterImportStatus.textContent = "Einstellungen erfolgreich übernommen.";
+    mediaSorterImportJson.value = "";
+  }).catch(() => {
+    mediaSorterImportStatus.textContent = "Import fehlgeschlagen. Bitte erneut versuchen.";
+  }).finally(() => {
+    mediaSorterImport.disabled = false;
+  });
+});
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[MEDIA_SORTER_KEY]) {
+    renderMediaSorterSettings(normalizeMediaSorterSettings(changes[MEDIA_SORTER_KEY].newValue));
+  }
+});
+loadMediaSorterSettings().catch(console.error);

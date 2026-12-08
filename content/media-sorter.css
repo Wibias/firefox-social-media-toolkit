@@ -1,0 +1,278 @@
+.igsv-hidden {
+  display: none !important;
+}
+
+.igsv-grid .igsv-item.igsv-hidden {
+  display: none !important;
+}
+
+.igsv-grid {
+  display: grid !important;
+  grid-template-columns: repeat(var(--igsv-cols, 5), minmax(0, 1fr)) !important;
+  grid-auto-flow: row !important;
+  gap: 2px !important;
+  align-content: start !important;
+  /* The sorter preserves the visible tile itself; browser scroll anchoring
+     cannot track CSS-order changes and otherwise fights that correction. */
+  overflow-anchor: none !important;
+  width: 100% !important;
+}
+
+.igsv-grid > .igsv-row {
+  display: contents !important;
+}
+
+.igsv-grid > :not(.igsv-row):not(.igsv-item),
+.igsv-grid > .igsv-row > .igsv-aux {
+  grid-column: 1 / -1 !important;
+  /* Keep loading sentinels in the DOM, but outside the media slots. */
+  order: 2147483647 !important;
+  grid-row: auto !important;
+}
+
+.igsv-grid .igsv-item {
+  display: block !important;
+  position: relative !important;
+  grid-column: auto !important;
+  grid-row: auto !important;
+  width: 100% !important;
+  aspect-ratio: 3 / 4 !important;
+  height: calc(var(--igsv-tile) * 4 / 3) !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+}
+
+/* Keep Instagram's native thumbnail wrappers and image positioning.
+   Overriding every descendant img also stretches badges and can cover media. */
+.igsv-grid .igsv-item > a[href] {
+  width: 100%;
+  height: 100%;
+}
+
+.igsv-bar {
+  --igsv-text: #f5f5f5;
+  --igsv-muted: #a8a8a8;
+  --igsv-line: #262626;
+  --igsv-accent: #4cb5f9;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 6px 0 10px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--igsv-line);
+  background: transparent;
+  color: var(--igsv-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.igsv-bar[data-theme="light"] {
+  --igsv-text: #000000;
+  --igsv-muted: #737373;
+  --igsv-line: #dbdbdb;
+  --igsv-accent: #0095f6;
+}
+
+.igsv-bar[data-theme="dark"] {
+  --igsv-text: #f5f5f5;
+  --igsv-muted: #a8a8a8;
+  --igsv-line: #262626;
+  --igsv-accent: #4cb5f9;
+}
+
+.igsv-bar *,
+.igsv-bar *::before,
+.igsv-bar *::after {
+  box-sizing: border-box;
+}
+
+.igsv-bar .igsv-title {
+  margin-right: 4px;
+  color: var(--igsv-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.igsv-bar .igsv-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.igsv-bar .igsv-group + .igsv-group {
+  margin-left: 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--igsv-line);
+}
+
+.igsv-bar button.igsv-btn {
+  appearance: none;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--igsv-muted);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.igsv-bar button.igsv-btn:hover {
+  color: var(--igsv-text);
+}
+
+.igsv-bar button.igsv-btn[aria-pressed="true"] {
+  border-bottom-color: currentColor;
+  color: var(--igsv-text);
+  font-weight: 700;
+}
+
+.igsv-bar button.igsv-btn:focus-visible,
+.igsv-bar button.igsv-load:focus-visible {
+  outline: 1px solid var(--igsv-accent);
+  outline-offset: 1px;
+}
+
+.igsv-bar .igsv-count {
+  margin-left: auto;
+  color: var(--igsv-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.igsv-bar button.igsv-load {
+  appearance: none;
+  margin: 0;
+  padding: 5px 0 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--igsv-accent);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.igsv-bar button.igsv-load:hover {
+  text-decoration: underline;
+}
+
+.igsv-bar button.igsv-load[data-loading="true"] {
+  color: var(--igsv-text);
+}
+
+@media (max-width: 760px) {
+  .igsv-bar .igsv-count {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .igsv-bar button.igsv-load {
+    padding-left: 0;
+  }
+}
+
+.igsv-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: rgba(255, 255, 255, 0.94) !important;
+  color: #000000 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.igsv-overlay[data-theme="dark"] {
+  background: rgba(0, 0, 0, 0.94) !important;
+  color: #f5f5f5 !important;
+}
+
+.igsv-overlay .igsv-overlay__panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.igsv-overlay .igsv-overlay__spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.55;
+  animation: igsv-spin 0.85s linear infinite;
+}
+
+.igsv-overlay .igsv-overlay__text {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.igsv-overlay .igsv-overlay__cancel {
+  appearance: none;
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #0095f6;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.igsv-overlay[data-theme="dark"] .igsv-overlay__cancel {
+  color: #4cb5f9;
+}
+
+.igsv-overlay .igsv-overlay__cancel:hover {
+  text-decoration: underline;
+}
+
+@keyframes igsv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Keep Instagram’s native hover likes/comments and media controls untouched.
+   The extra badge is outside the center controls and cannot intercept clicks. */
+.igsv-grid .igsv-item > .igsv-view-badge {
+  position: absolute !important;
+  right: 6px !important;
+  bottom: 8px !important;
+  z-index: 20 !important;
+  max-width: calc(100% - 12px);
+  box-sizing: border-box;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  font: 600 12px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none !important;
+  visibility: hidden;
+}
+.igsv-grid .igsv-item:hover > .igsv-view-badge,
+.igsv-grid .igsv-item:focus-within > .igsv-view-badge {
+  visibility: visible;
+}

@@ -1,0 +1,91 @@
+.igbb-avatar-parent {
+  overflow: visible !important;
+}
+
+.igbb-avatar-wrap {
+  position: relative !important;
+  display: inline-block !important;
+  flex: 0 0 auto !important;
+  line-height: 0 !important;
+  overflow: visible !important;
+}
+
+.igbb-avatar-wrap > a[href] { display: block !important; }
+
+.igbb-add-btn {
+  position: absolute !important;
+  transform: translateX(-50%) !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  margin: 0 !important;
+  padding: 0 !important;
+  min-width: 18px !important;
+  width: 18px !important;
+  height: 18px !important;
+  border: 1px solid rgba(225, 48, 108, 0.6);
+  border-radius: 6px;
+  background: rgba(225, 48, 108, 0.12);
+  color: #e1306c;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap !important;
+  z-index: 2147483646;
+  pointer-events: auto !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.igbb-add-btn:hover {
+  background: rgba(225, 48, 108, 0.24);
+}
+
+.igbb-add-btn.igbb-under-avatar {
+  transform: translateX(-50%) !important;
+}
+
+.igbb-add-btn.igbb-inline {
+  position: static !important;
+  transform: none !important;
+  margin-left: 6px !important;
+  vertical-align: middle;
+}
+
+.igbb-likes-row-anchor {
+  position: relative !important;
+}
+.igbb-add-btn.igbb-likes-floating {
+  position: absolute !important;
+  transform: none !important;
+  margin: 0 !important;
+  vertical-align: middle;
+}
+
+.igbb-add-btn.igbb-likes-floating[hidden] {
+  display: none !important;
+}
+
+.igbb-add-btn.igbb-added {
+  border-color: rgba(37, 211, 102, 0.7);
+  background: rgba(37, 211, 102, 0.14);
+  color: #25d366;
+}
+
+.igbb-add-btn.igbb-added:hover {
+  background: rgba(37, 211, 102, 0.24);
+}
+
+/* The comment row is the containing block for the badge. It scrolls,
+   clips and transforms with Instagram's native comment list without JS. */
+.igbb-comment-row-anchor {
+  position: relative !important;
+}
+.igbb-add-btn.igbb-comment-floating {
+  position: absolute !important;
+  transform: translateX(-50%) !important;
+  margin: 0 !important;
+}
+.igbb-add-btn.igbb-comment-floating[hidden] {
+  display: none !important;
+}

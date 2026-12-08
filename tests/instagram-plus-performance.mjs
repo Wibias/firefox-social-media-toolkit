@@ -1,0 +1,759 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+function selectorParts(selector) {
+  return String(selector)
+    .split(",")
+    .map((group) => group.trim())
+    .filter(Boolean)
+    .map((group) => group.split(/\s+/).map((compound) => compound.trim()));
+}
+
+function matchesCompound(element, compound) {
+  let rest = compound.trim();
+  const tagMatch = rest.match(/^[a-zA-Z0-9*]+/);
+  if (tagMatch) {
+    if (tagMatch[0] !== "*" && element.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) {
+      return false;
+    }
+    rest = rest.slice(tagMatch[0].length);
+  }
+
+  for (const classMatch of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+    if (!element.classList.contains(classMatch[1])) return false;
+  }
+
+  for (const attrMatch of rest.matchAll(/\[([^\]]+)\]/g)) {
+    const body = attrMatch[1];
+    const operator = body.match(/([~^$*|]?=)/);
+    if (!operator) {
+      if (element.getAttribute(body.trim()) == null) return false;
+      continue;
+    }
+    const [rawName, rawValue] = body.split(operator[1]);
+    const name = rawName.trim();
+    const expected = rawValue.trim().replace(/^"|"$/g, "");
+    const actual = String(element.getAttribute(name) || "");
+    const matches =
+      operator[1] === "=" ? actual === expected :
+      operator[1] === "^=" ? actual.startsWith(expected) :
+      operator[1] === "*=" ? actual.includes(expected) :
+      operator[1] === "$=" ? actual.endsWith(expected) : false;
+    if (!matches) return false;
+  }
+  return true;
+}
+
+function matchesSelector(element, selector) {
+  return selectorParts(selector).some((parts) => {
+    if (!matchesCompound(element, parts[parts.length - 1])) return false;
+    let ancestor = element.parentElement;
+    for (let index = parts.length - 2; index >= 0; index -= 1) {
+      while (ancestor && !matchesCompound(ancestor, parts[index])) {
+        ancestor = ancestor.parentElement;
+      }
+      if (!ancestor) return false;
+      ancestor = ancestor.parentElement;
+    }
+    return true;
+  });
+}
+
+class FakeElement {
+  constructor(tag, attributes = {}, text = "") {
+    this.tagName = tag.toUpperCase();
+    this.nodeType = 1;
+    this.attributes = { ...attributes };
+    this.ownText = text;
+    this.children = [];
+    this.parentElement = null;
+    this.rect = { left: 0, top: 0, width: 40, height: 20 };
+    this.listeners = new Map();
+    this.style = {};
+    this.classList = {
+      add: (...names) => {
+        const classes = new Set(String(this.attributes.class || "").split(/\s+/).filter(Boolean));
+        names.forEach((name) => classes.add(name));
+        this.attributes.class = [...classes].join(" ");
+      },
+      toggle: (name, force) => {
+        const classes = new Set(String(this.attributes.class || "").split(/\s+/).filter(Boolean));
+        const enabled = force ?? !classes.has(name);
+        if (enabled) classes.add(name);
+        else classes.delete(name);
+        this.attributes.class = [...classes].join(" ");
+        return enabled;
+      },
+      remove: (...names) => {
+        const classes = new Set(String(this.attributes.class || "").split(/\s+/).filter(Boolean));
+        names.forEach((name) => classes.delete(name));
+        this.attributes.class = [...classes].join(" ");
+      },
+      contains: (name) => String(this.attributes.class || "").split(/\s+/).includes(name),
+    };
+  }
+
+  get textContent() {
+    return this.ownText + this.children.map((child) => child.textContent).join("");
+  }
+
+  set textContent(value) {
+    this.ownText = String(value);
+    this.children = [];
+  }
+
+  get innerText() {
+    return this.textContent;
+  }
+
+  get className() {
+    return this.getAttribute("class") || "";
+  }
+
+  set className(value) {
+    this.attributes.class = String(value);
+  }
+
+  get offsetWidth() {
+    return this.rect.width;
+  }
+
+  get isConnected() {
+    return Boolean(this.parentElement);
+  }
+
+  get offsetHeight() {
+    return this.rect.height;
+  }
+
+  get offsetLeft() {
+    return this.rect.left - (this.parentElement?.rect.left || 0);
+  }
+
+  get offsetTop() {
+    return this.rect.top - (this.parentElement?.rect.top || 0);
+  }
+
+  get offsetParent() {
+    return this.parentElement;
+  }
+
+  getAttribute(name) {
+    return name in this.attributes ? String(this.attributes[name]) : null;
+  }
+
+  setAttribute(name, value) {
+    this.attributes[name] = String(value);
+  }
+
+  hasAttribute(name) {
+    return name in this.attributes;
+  }
+
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  append(child) {
+    if (child.parentElement) {
+      child.parentElement.children = child.parentElement.children.filter((item) => item !== child);
+    }
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+
+  appendChild(child) {
+    return this.append(child);
+  }
+
+  insertBefore(child, before) {
+    child.parentElement = this;
+    const index = this.children.indexOf(before);
+    if (index < 0) this.children.push(child);
+    else this.children.splice(index, 0, child);
+    return child;
+  }
+
+  remove() {
+    if (!this.parentElement) return;
+    this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
+    this.parentElement = null;
+  }
+
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  dispatchEvent(event) {
+    let result;
+    for (const listener of this.listeners.get(event.type) || []) {
+      result = listener(event);
+    }
+    return result;
+  }
+
+  click() {
+    return this.dispatchEvent({
+      type: "click",
+      preventDefault() {},
+      stopPropagation() {},
+    });
+  }
+
+  querySelectorAll(selector) {
+    state.elementQueries += 1;
+    const found = [];
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (matchesSelector(child, selector)) found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
+  }
+
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+
+  closest(selector) {
+    let node = this;
+    while (node) {
+      if (matchesSelector(node, selector)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  matches(selector) {
+    return matchesSelector(this, selector);
+  }
+
+  contains(node) {
+    let current = node;
+    while (current) {
+      if (current === this) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  getBoundingClientRect() {
+    state.rectReads += 1;
+    return {
+      ...this.rect,
+      right: this.rect.left + this.rect.width,
+      bottom: this.rect.top + this.rect.height,
+    };
+  }
+}
+
+const state = { rectReads: 0, queryCalls: 0, elementQueries: 0 };
+
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function testProfileRootsDoNotAccumulateBeforeOpeningPost() {
+  const body = new FakeElement("body");
+  const main = body.append(new FakeElement("main"));
+  const grid = main.append(new FakeElement("div"));
+  const tiles = [];
+
+  for (let index = 0; index < 20; index += 1) {
+    const tile = grid.append(new FakeElement("div"));
+    const link = tile.append(new FakeElement("a", { href: `/creator/p/post${index}/` }));
+    const image = link.append(new FakeElement("img"));
+    image.rect = { left: 0, top: 0, width: 300, height: 300 };
+    tiles.push(image);
+  }
+
+  const document = {
+    body,
+    documentElement: { innerHTML: "" },
+    cookie: "",
+    createElement: (tag) => new FakeElement(tag),
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector),
+    addEventListener() {},
+  };
+  const browser = {
+    storage: {
+      local: {
+        get: async () => ({ blockList: [] }),
+        set: async () => {},
+      },
+      onChanged: { addListener: () => {} },
+    },
+    runtime: { onMessage: { addListener() {} } },
+  };
+
+  let mutationCallback = () => {};
+  const context = {
+    browser,
+    document,
+    Element: FakeElement,
+    MutationObserver: class {
+      constructor(callback) {
+        mutationCallback = callback;
+      }
+      observe() {}
+    },
+    requestAnimationFrame: (callback) => callback(),
+    setInterval: () => 0,
+    setTimeout,
+    clearTimeout,
+    location: { href: "https://www.instagram.com/creator/" },
+    console,
+  };
+  context.globalThis = context;
+  context.window = {
+    setTimeout,
+    clearTimeout,
+    innerHeight: 1000,
+    innerWidth: 1000,
+    localStorage: null,
+  };
+
+  vm.runInNewContext(fs.readFileSync(`${root}/content/blocker.js`, "utf8"), context, {
+    filename: "content/blocker.js",
+  });
+  await flush();
+
+  for (const image of tiles) {
+    mutationCallback([{ addedNodes: [image], removedNodes: [] }]);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 450));
+
+  const dialog = body.append(new FakeElement("div", { role: "dialog" }));
+  const article = dialog.append(new FakeElement("article"));
+  const comment = article.append(new FakeElement("li"));
+  const avatarLink = comment.append(new FakeElement("a", { href: "/commenter/" }));
+  const avatar = avatarLink.append(new FakeElement("img"));
+  avatar.rect = { left: 10, top: 10, width: 32, height: 32 };
+  comment.append(new FakeElement("span", {}, "Reply"));
+
+  const beforeOpen = state.elementQueries;
+  mutationCallback([{ addedNodes: [dialog], removedNodes: [] }]);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const rootsScanned = state.elementQueries - beforeOpen;
+
+  assert.ok(
+    rootsScanned < 100,
+    `opening a post after browsing a profile must not rescan stale profile roots (${rootsScanned} subtree queries)`
+  );
+}
+
+async function run() {
+  const body = new FakeElement("body");
+  const article = body.append(new FakeElement("main"));
+  const buttons = [];
+  const postHeader = article.append(new FakeElement("div"));
+  const postAvatar = postHeader.append(new FakeElement("a", { href: "/zdfheute/" }));
+  postAvatar.rect = { left: 10, top: 0, width: 32, height: 32 };
+  postAvatar.append(new FakeElement("img"));
+  postHeader.setAttribute("data-igbb-processed", "1");
+  postHeader.append(
+    new FakeElement("button", { class: "igbb-add-btn", "data-igbb-btn": "zdfheute" })
+  );
+  for (let index = 0; index < 300; index += 1) {
+    const row = article.append(new FakeElement("div"));
+    row.rect = { left: 0, top: index * 100, width: 500, height: index === 0 ? 320 : 80 };
+    if (index === 0) row.setAttribute("data-igbb-processed", "1");
+    const avatar = row.append(new FakeElement("a", { href: `/user${index}/` }));
+    avatar.rect = { left: 10, top: index * 100, width: 32, height: 32 };
+    const avatarImage = avatar.append(new FakeElement("img"));
+    avatarImage.rect = { left: 10, top: index * 100, width: 32, height: 32 };
+    const author = row.append(new FakeElement("a", { href: `/user${index}/` }, `user${index}`));
+    author.rect = { left: 50, top: index * 100, width: 90, height: 20 };
+    if (index === 0) {
+      row.append(
+        new FakeElement("button", {
+          class: "igbb-add-btn",
+          "data-igbb-btn": "user0",
+        })
+      );
+    }
+    if (index >= 10) {
+      row.append(new FakeElement("a", { href: `/p/test/c/${index}/` }));
+    }
+    row.append(new FakeElement("span", {}, "Reply"));
+  }
+
+  const document = {
+    body,
+    documentElement: { innerHTML: "" },
+    cookie: "",
+    createElement: (tag) => new FakeElement(tag),
+    querySelectorAll(selector) {
+      state.queryCalls += 1;
+      return body.querySelectorAll(selector);
+    },
+    querySelector(selector) {
+      return body.querySelector(selector);
+    },
+    addEventListener() {},
+  };
+
+  assert.equal(document.querySelectorAll('a[href^="/"] img').length, 301);
+  assert.equal(document.querySelectorAll("span").length, 300);
+
+  const storageListeners = [];
+  let blockList = [];
+  let storageGets = 0;
+  let storageSets = 0;
+  const browser = {
+    storage: {
+      local: {
+        get: async () => {
+          storageGets += 1;
+          return { blockList };
+        },
+        set: async (items) => {
+          storageSets += 1;
+          const oldValue = blockList;
+          blockList = items.blockList;
+          for (const listener of storageListeners) {
+            listener({ blockList: { oldValue, newValue: blockList } }, "local");
+          }
+        },
+      },
+      onChanged: { addListener: (listener) => storageListeners.push(listener) },
+    },
+    runtime: { onMessage: { addListener() {} }, async sendMessage(message) {
+      assert.equal(message.type, "block-list-mutate");
+      const entries = (await browser.storage.local.get()).blockList;
+      const matches = e => e.platform === message.platform && e.username === message.username;
+      const next = message.operation === "add" ? (entries.some(matches) ? entries : [...entries, {platform: message.platform, username: message.username}]) : entries.filter(e => !matches(e));
+      await browser.storage.local.set({blockList: next});
+      return next;
+    } },
+  };
+
+  let mutationCallback = () => {};
+  const context = {
+    browser,
+    document,
+    Element: FakeElement,
+    MutationObserver: class {
+      constructor(callback) {
+        mutationCallback = callback;
+      }
+      observe() {}
+    },
+    requestAnimationFrame: (callback) => callback(),
+    setInterval: () => 0,
+    setTimeout,
+    clearTimeout,
+    location: { href: "https://www.instagram.com/p/example/" },
+    console,
+  };
+  context.globalThis = context;
+  context.window = {
+    setTimeout,
+    clearTimeout,
+    innerHeight: 1000,
+    innerWidth: 1000,
+    localStorage: null,
+  };
+
+  vm.runInNewContext(fs.readFileSync(`${root}/content/blocker.js`, "utf8"), context, {
+    filename: "content/blocker.js",
+  });
+  await flush();
+
+  for (const button of body.querySelectorAll(".igbb-add-btn")) buttons.push(button);
+  if (buttons.length !== 300) console.warn("TEST DIAGNOSTIC", document.documentElement.attributes, "mounted", buttons.length);
+  assert.equal(
+    buttons.length,
+    300,
+    "one plus button should be mounted per comment: " +
+      buttons.map((button) => button.getAttribute("data-igbb-btn")).join(",")
+  );
+  assert.equal(
+    buttons.some((button) => button.getAttribute("data-igbb-btn") === "zdfheute"),
+    false,
+    "a stale post-header button must be removed"
+  );
+  assert.equal(buttons[0].classList.contains("igbb-under-avatar"), true);
+  // Two comment scanners may choose different wrappers around the SAME avatar.
+  // This must NOT mount an extra + badge, even if the wrappers differ.
+  const originalMedia = article.querySelector('a[href="/user1/"] img');
+  const otherWrapper = article.append(new FakeElement("div"));
+  const duplicateResult = context.__SMB_IG_TEST_HELPERS__.mountCommentButton(
+    otherWrapper, "user1", { media: originalMedia, link: originalMedia.parentElement, href: "/user1/" }
+  );
+  assert.equal(duplicateResult, false, "same avatar must not receive a second badge");
+  assert.equal(body.querySelectorAll(".igbb-add-btn").length, 300);
+  // A second independent comment by the same username should still get a badge.
+  const repeated = article.append(new FakeElement("div"));
+  const repeatedLink = repeated.append(new FakeElement("a", { href: "/user1/" }));
+  const repeatedImage = repeatedLink.append(new FakeElement("img"));
+  repeatedImage.rect = { left: 12, top: 40000, width: 32, height: 32 };
+  repeated.append(new FakeElement("a", { href: "/user1/" }, "user1"));
+  const distinctResult = context.__SMB_IG_TEST_HELPERS__.mountCommentButton(
+    repeated, "user1", { media: repeatedImage, link: repeatedLink, href: "/user1/" }
+  );
+  assert.equal(distinctResult, true, "a separate comment may receive its own badge");
+  assert.equal(body.querySelectorAll(".igbb-add-btn").length, 301);
+  repeated.remove();
+  otherWrapper.remove();
+  assert.ok(storageGets <= 2, `button mounting must not read storage per comment (${storageGets} reads)`);
+
+  const readsAfterMount = storageGets;
+  await buttons[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(storageSets, 1);
+  assert.equal(
+    storageGets,
+    readsAfterMount + 1,
+    "a plus click must read the authoritative list exactly once in the background"
+  );
+  assert.equal(buttons[0].textContent, "✓");
+  assert.equal(buttons[1].textContent, "+");
+
+  const readsAfterClick = storageGets;
+  storageListeners[0]({ blockList: { oldValue: blockList, newValue: blockList } }, "local");
+  assert.equal(storageGets, readsAfterClick, "storage change sync must not reread the list");
+
+  mutationCallback([]);
+  const queriesBeforeIgnoredMutation = state.queryCalls;
+  mutationCallback([{
+    addedNodes: [
+      new FakeElement("button", { class: "igbb-add-btn", "data-igbb-btn": "owned" }),
+    ],
+    removedNodes: [],
+  }]);
+  await flush();
+  assert.equal(
+    state.queryCalls,
+    queriesBeforeIgnoredMutation,
+    "extension-inserted buttons must not schedule another page scan"
+  );
+  const queriesBeforeBurst = state.queryCalls;
+  for (let index = 0; index < 50; index += 1) {
+    mutationCallback([{
+      addedNodes: [new FakeElement("img")],
+      removedNodes: [],
+    }]);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    state.queryCalls - queriesBeforeBurst <= 12,
+    "a burst of comment mutations must coalesce into one bounded scan"
+  );
+  const rectReadsAfterProcessedScan = state.rectReads;
+  mutationCallback([]);
+  mutationCallback([]);
+  assert.equal(
+    state.rectReads,
+    rectReadsAfterProcessedScan,
+    "recurring scans must not relayout already-processed comments"
+  );
+
+  const source = fs.readFileSync(`${root}/content/blocker.js`, "utf8");
+  assert.doesNotMatch(source, /setInterval\(scheduleCommentScan/);
+  const badgeCSS = fs.readFileSync(`${root}/lib/comments.css`, "utf8");
+  assert.match(badgeCSS, /\.igbb-comment-row-anchor\s*\{\s*position:\s*relative/, "comment badge row must be a containing block");
+  assert.match(badgeCSS, /\.igbb-likes-row-anchor\s*\{\s*position:\s*relative/, "likes badges need a scrolling containing block");
+  assert.doesNotMatch(badgeCSS, /\.igbb-(?:comment|likes)-floating\s*\{\s*position:\s*fixed/, "scrolling badges must not use viewport-fixed coordinates");
+  assert.doesNotMatch(source, /document\.body\.appendChild\(button\)/, "scrolling badges must not live in the body overlay");
+  assert.ok(
+    source.indexOf("const INJECTED_ATTR") < source.indexOf("const previousRevision"),
+    "update cleanup constants must exist before the previous-revision check"
+  );
+
+  // Regression for the reported Instagram screenshot: a long, multi-paragraph
+  // comment must not create extra badges at empty positions in the avatar lane.
+  context.__SMB_IG_FORCE_SCAN__();
+  const beforeCaption = body.querySelectorAll(".igbb-add-btn").length;
+  const caption = article.append(new FakeElement("div"));
+  caption.rect = { left: 0, top: 200, width: 450, height: 220 };
+  caption.append(new FakeElement("p", {}, "A long post caption with three paragraphs"));
+  caption.append(new FakeElement("span", {}, "Reply"));
+  caption.append(new FakeElement("span", {}, "More paragraphs but no avatar"));
+  const textOnlyReply = caption.append(new FakeElement("div"));
+  textOnlyReply.append(new FakeElement("span", {}, "Reply"));
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(
+    body.querySelectorAll(".igbb-add-btn").length, beforeCaption,
+    "text-only caption and reply continuation cannot create ghost + badges"
+  );
+  const realBadge = body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="user5"]')[0];
+  assert.ok(realBadge, "visible comment avatar needs one badge");
+  const avatar5 = article.querySelector('a[href="/user5/"] img');
+  const previousLeft = realBadge.style.left;
+  avatar5.rect = { ...avatar5.rect, left: 78 };
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.notEqual(realBadge.style.left, previousLeft, "badge must track its own moving avatar");
+  const row5 = avatar5.closest("div");
+  row5.remove();
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(
+    body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="user5"]').length, 0,
+    "removing an avatar row must also remove its badge"
+  );
+  assert.ok(
+    body.querySelectorAll('.igbb-comment-floating').every((button) =>
+      button.parentElement !== body && button.parentElement?.classList.contains("igbb-comment-row-anchor")),
+    "all comment buttons must be parented by their own positioned comment rows"
+  );
+  // The row and its avatar move the same distance during scrolling. A
+  // correctly anchored badge never changes its CSS offset or needs a frame
+  // of viewport-coordinate updates to catch up.
+  const scrollingRow = article.querySelector('a[href="/user6/"] img').closest("div");
+  const scrollingAvatar = scrollingRow.querySelector('a[href="/user6/"] img');
+  const scrollingLink = scrollingAvatar.parentElement;
+  const scrollingBadge = scrollingRow.querySelector('.igbb-comment-floating[data-igbb-btn="user6"]');
+  assert.ok(scrollingBadge, "a scrolling comment has its own badge");
+  const localOffset = [scrollingBadge.style.left, scrollingBadge.style.top];
+  for (const el of [scrollingRow, scrollingLink, scrollingAvatar]) {
+    el.rect = { ...el.rect, top: el.rect.top - 143 };
+  }
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.deepEqual([scrollingBadge.style.left, scrollingBadge.style.top], localOffset,
+    "scrolling must not change the local badge position relative to its avatar");
+  caption.remove();
+  const storyRow = article.append(new FakeElement("div"));
+  const storyLink = storyRow.append(new FakeElement("a", { href: "/stories/alice/123456/" }));
+  storyLink.rect = { left: 10, top: 120, width: 40, height: 40 };
+  const storyImage = storyLink.append(new FakeElement("img"));
+  storyImage.rect = { left: 14, top: 124, width: 32, height: 32 };
+  storyRow.append(new FakeElement("span", {}, "Reply"));
+  assert.equal(
+    context.__SMB_IG_TEST_HELPERS__.mountCommentButton(storyRow, "alice", {
+      link: storyLink, media: storyImage, href: "/stories/alice/123456/"
+    }),
+    true,
+    "story ring avatar must still support one correctly anchored badge"
+  );
+  const storyBadge = body.querySelector('.igbb-comment-floating[data-igbb-btn="alice"]');
+  assert.ok(storyBadge && storyBadge.style.left === "30px", "story-ring badge must follow photo center");
+  assert.equal(storyBadge.style.top, "162px", "story-ring badge should sit below the ring");
+  storyRow.remove();
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="alice"]').length, 0);
+
+  // Screenshot regression: Instagram uses a clickable story-ring wrapper for
+  // the avatar, while the profile name is a separate <a>. Prior versions only
+  // searched for `a[href^="/"] img` and silently skipped the photo.
+  const modal = body.append(new FakeElement("div", { role: "dialog" }));
+  modal.rect = { left: 0, top: 0, width: 700, height: 350 };
+  const detachedRow = modal.append(new FakeElement("li"));
+  detachedRow.rect = { left: 10, top: 100, width: 450, height: 74 };
+  const ring = detachedRow.append(new FakeElement("div", { role: "button" }));
+  ring.rect = { left: 30, top: 100, width: 42, height: 42 };
+  const ringPhoto = ring.append(new FakeElement("img", { alt: "Profile picture" }));
+  ringPhoto.rect = { left: 35, top: 105, width: 32, height: 32 };
+  const detachedAuthor = detachedRow.append(new FakeElement("a", { href: "/simoneemia/" }, "simoneemia"));
+  detachedAuthor.rect = { left: 88, top: 107, width: 110, height: 20 };
+  detachedRow.append(new FakeElement("span", {}, "Reply"));
+  assert.equal(detachedRow.querySelectorAll('a[href^="/"] img').length, 0, "ring photo is NOT in a profile link");
+  context.__SMB_IG_FORCE_SCAN__();
+  const ringBadge = body.querySelector('.igbb-comment-floating[data-igbb-btn="simoneemia"]');
+  assert.ok(ringBadge, "detached story-ring avatar must receive a badge via the normal scanner");
+  assert.equal(ringBadge.style.left, "41px", "story-ring badge uses avatar center in row-local coordinates");
+  assert.equal(ringBadge.style.top, "44px", "story-ring badge stays beneath its ring in row-local coordinates");
+  assert.equal(ringBadge.parentElement, detachedRow, "detached story-ring badge belongs to its own row");
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="simoneemia"]').length, 1,
+    "a second scan cannot duplicate a detached story-ring badge");
+
+  // Keep the anti-phantom fix: paragraph photos and emoji are not avatars.
+  const distraction = modal.append(new FakeElement("li"));
+  distraction.rect = { left: 10, top: 210, width: 450, height: 80 };
+  const fakeAuthor = distraction.append(new FakeElement("a", { href: "/not_an_avatar/" }, "not_an_avatar"));
+  fakeAuthor.rect = { left: 60, top: 215, width: 125, height: 20 };
+  const captionPhoto = distraction.append(new FakeElement("img", { alt: "Comment image" }));
+  captionPhoto.rect = { left: 260, top: 215, width: 32, height: 32 };
+  distraction.append(new FakeElement("span", {}, "Reply"));
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="not_an_avatar"]').length, 0,
+    "a picture inside text must not become a phantom badge");
+
+  // The owner must be exactly one comment. Two avatar candidates in a shared
+  // wrapper are ambiguous, and must never produce a shared/ghost button.
+  const ambiguous = modal.append(new FakeElement("li"));
+  ambiguous.rect = { left: 10, top: 230, width: 450, height: 80 };
+  const twoImages = ambiguous.append(new FakeElement("div"));
+  for (const offset of [0, 2]) {
+    const image = twoImages.append(new FakeElement("img", { alt: "Profile picture" }));
+    image.rect = { left: 30 + offset, top: 240, width: 32, height: 32 };
+  }
+  const ambiguousName = ambiguous.append(new FakeElement("a", { href: "/ambiguous/" }, "ambiguous"));
+  ambiguousName.rect = { left: 90, top: 242, width: 90, height: 18 };
+  ambiguous.append(new FakeElement("span", {}, "Reply"));
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="ambiguous"]').length, 0,
+    "multiple detached photos do not qualify as one avatar");
+
+  // Nested reply avatars must not steal the top-level author's badge.
+  const parentComment = modal.append(new FakeElement("li"));
+  parentComment.rect = { left: 10, top: 340, width: 450, height: 150 };
+  const parentRing = parentComment.append(new FakeElement("div", { role: "button" }));
+  parentRing.rect = { left: 30, top: 345, width: 42, height: 42 };
+  const parentPhoto = parentRing.append(new FakeElement("img", { alt: "Profile picture" }));
+  parentPhoto.rect = { left: 35, top: 350, width: 32, height: 32 };
+  const parentName = parentComment.append(new FakeElement("a", { href: "/parent_story/" }, "parent_story"));
+  parentName.rect = { left: 88, top: 353, width: 100, height: 18 };
+  parentComment.append(new FakeElement("span", {}, "Reply"));
+  const nestedReply = parentComment.append(new FakeElement("li"));
+  nestedReply.rect = { left: 25, top: 412, width: 400, height: 62 };
+  const childLink = nestedReply.append(new FakeElement("a", { href: "/child_user/" }));
+  childLink.rect = { left: 50, top: 415, width: 32, height: 32 };
+  const childPhoto = childLink.append(new FakeElement("img"));
+  childPhoto.rect = { left: 50, top: 415, width: 32, height: 32 };
+  const childName = nestedReply.append(new FakeElement("a", { href: "/child_user/" }, "child_user"));
+  childName.rect = { left: 105, top: 420, width: 100, height: 18 };
+  nestedReply.append(new FakeElement("span", {}, "Reply"));
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="parent_story"]').length, 1,
+    "top-level detached story avatar must not be hidden by a nested reply");
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="child_user"]').length, 1,
+    "a nested reply has its own independent button");
+  parentComment.remove();
+
+  detachedRow.remove();
+  context.__SMB_IG_FORCE_SCAN__();
+  assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="simoneemia"]').length, 0,
+    "detached badge disappears as soon as its comment is removed");
+  modal.remove();
+
+  // Content script repair must not create a second live observer. Loading the
+  // same version is a no-op; installing a newer revision tears down the old
+  // instance and reconstructs one button per remaining avatar.
+  const beforeReinject = body.querySelectorAll('.igbb-comment-floating').length;
+  const teardown = context.__SMB_IG_TEARDOWN__;
+  assert.equal(typeof teardown, "function", "a repairable content script needs teardown");
+  vm.runInNewContext(source, context, { filename: "content/blocker.js (same revision)" });
+  assert.equal(context.__SMB_IG_TEARDOWN__, teardown, "same-revision injection must be a no-op");
+  assert.equal(body.querySelectorAll('.igbb-comment-floating').length, beforeReinject);
+  const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = 54;", "const CONTENT_SCRIPT_REVISION = 55;");
+  vm.runInNewContext(upgraded, context, { filename: "content/blocker.js (upgrade)" });
+  await flush();
+  assert.equal(context.__SMB_IG_API_V2__, 55, "upgraded script must initialize once");
+  assert.equal(
+    body.querySelectorAll('.igbb-comment-floating').length,
+    beforeReinject,
+    "repair upgrade must not double the number of visible badges"
+  );
+
+  console.log("Instagram comment performance regression: PASS");
+}
+
+if (process.argv.includes("--profile-only")) {
+  await testProfileRootsDoNotAccumulateBeforeOpeningPost();
+  console.log("Instagram profile performance regression: PASS");
+} else {
+  await run();
+  await testProfileRootsDoNotAccumulateBeforeOpeningPost();
+  console.log("Instagram plus performance regression: PASS");
+}
