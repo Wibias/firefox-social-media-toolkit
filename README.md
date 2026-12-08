@@ -22,6 +22,16 @@ Version 2.9.18; Zusammenschluss der gelieferten Social Media Toolkit 2.6.108 und
 - Eigene Einstellungen/Blocklisten sichern, bevor ein altes Add-on gelöscht wird. Das Entfernen einer Firefox-Erweiterung kann ihre Storage-Daten löschen.
 - Installiert man die Test-ID und später die Haupt-ID, werden Testdaten nicht automatisch übernommen.
 
+## Reproduzierbarer XPI-Build
+
+Voraussetzung: Python 3.9 oder neuer, keine zusätzlichen Python-Pakete.
+
+```sh
+python scripts/build_xpi.py
+```
+
+Das Paket und seine SHA-256-Prüfsumme werden unter `dist/firefox-social-media-toolkit-<version>.xpi` und `dist/firefox-social-media-toolkit-<version>.xpi.sha256` erzeugt. Die Version stammt aus dem Manifest; vorhandene Dateien werden nicht überschrieben. `build-files.json` definiert explizit alle Paketdateien. Bei neuen Laufzeitdateien oder einer ausgewählten Projektlizenz muss die Liste aktualisiert werden. Der Build ist unsigniert und kein veröffentlichter Release. Identische Eingabedateien erzeugen identische ZIP-Bytes; die Firefox-Signierung ist ein separater Schritt.
+
 ## Tests
 
 Mit Node.js 22+ im Quellordner: `node --test tests/*.test.mjs` und zusätzlich `node tests/instagram-plus-performance.mjs` etc. Alle `.mjs` unter `tests/` können einzeln ausgeführt werden.
