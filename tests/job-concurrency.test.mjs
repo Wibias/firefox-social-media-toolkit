@@ -7,19 +7,20 @@ const source = await readFile(new URL('../background.js',import.meta.url),'utf8'
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};}
 async function setup(){
-  const state={blockList:[]}, requests=[], alarms=[];
+  const state={blockList:[]}, requests=[], alarms=[], cookieQueries=[], listeners=[];
   const event=()=>({addListener(){}});
   const browser={
     storage:{local:{async get(key){await tick();if(typeof key==='string')return {[key]:structuredClone(state[key])};return {...key,...structuredClone(state)};},async set(value){await tick();Object.assign(state,structuredClone(value));}},sync:{get:async d=>d},onChanged:event()},
     alarms:{clear:async()=>true,create:async(name,info)=>{alarms.push(info.when);},onAlarm:event()},
-    runtime:{onMessage:event(),onStartup:event(),onInstalled:event()},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
+    runtime:{onMessage:{addListener(fn){listeners.push(fn);}},onStartup:event(),onInstalled:event()},
+    cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
   };
   const api=platform=>username=>{const wait=deferred();requests.push({platform,username,...wait});return wait.promise;};
   const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,setTimeout:()=>1,clearTimeout(){},SocialMediaBlockApi:{blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
   vm.runInContext(source,ctx);await tick();await tick();await tick();
   const run=expr=>vm.runInContext(expr,ctx);
   const waitFor=async n=>{for(let i=0;i<100&&requests.length<n;i++)await tick();assert.equal(requests.length,n);};
-  return {state,requests,alarms,run,waitFor};
+  return {state,requests,alarms,run,waitFor,cookieQueries,receive:(message,sender)=>listeners[0](message,sender)};
 }
 test('stop while API call pending never resurrects job or removes queued username',async()=>{
   const e=await setup();await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000)');
@@ -43,4 +44,29 @@ test('concurrent add/remove/clear preserve other platforms and reject invalid in
 test('persisted active lock re-arms a wakeup instead of stalling forever',async()=>{
  const e=await setup();await e.run('startJob("x",["alpha"],1000)');e.state.job.processingUsername='alpha';e.state.job.processingStartedAt=Date.now();
  const count=e.alarms.length;await e.run('processQueue()');assert.equal(e.requests.length,0);assert.equal(e.alarms.length,count+1);assert.ok(e.alarms.at(-1)>Date.now()+100000);
+});
+
+test("TikTok CSRF lookup rejects other origins, frames and unknown cookie stores",async()=>{
+  const e=await setup();
+  const valid={url:"https://www.tiktok.com/foryou",frameId:0,tab:{id:5,url:"https://www.tiktok.com/foryou",cookieStoreId:"firefox-container-2"}};
+  const action={type:"tiktok-get-csrf"};
+  for(const sender of [
+    {...valid,frameId:1},
+    {...valid,url:"http://www.tiktok.com/foryou",tab:{...valid.tab,url:"http://www.tiktok.com/foryou"}},
+    {...valid,url:"https://www.tiktok.com.evil.test/",tab:{...valid.tab,url:"https://www.tiktok.com.evil.test/"}},
+    {...valid,tab:{...valid.tab,url:"https://example.test/"}},
+    {...valid,tab:{...valid.tab,cookieStoreId:null}},
+    {...valid,tab:{...valid.tab,id:undefined}},
+    {...valid,url:undefined},
+  ]){
+    const denied=await e.receive(action,sender);
+    assert.equal(denied.csrfToken,"");
+    assert.equal(denied.debug.denied,true);
+  }
+  assert.equal(e.cookieQueries.length,0);
+  const allowed=await e.receive(action,valid);
+  assert.equal(allowed.csrfToken,"mock-csrf-token");
+  assert.equal(e.cookieQueries.length,1);
+  assert.equal(e.cookieQueries[0].storeId,"firefox-container-2");
+  assert.equal(e.cookieQueries[0].url,valid.url);
 });
