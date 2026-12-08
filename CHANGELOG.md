@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Cancel pending automatic likes when a TikTok tab becomes hidden.
+- Bind moderation jobs to a specific tab, window, cookie store and browser session.
+- Stop queued actions when relevant authentication cookies change; do not persist cookie values for this check.
+- Remove unsafe cross-store session fallback paths and validate TikTok CSRF request senders.
+- Keep manual Instagram profile navigation separate from the initiating tab.
+- Disable private-window execution pending verified storage isolation.
+- Add a reproducible unsigned XPI builder, expand JavaScript regression CI and prepare English documentation plus draft privacy/security information.
+
+These changes are not yet packaged or released. Cookie-change detection is conservative and does not prove account identity.
+
 ## 2.9.18 - Viewer auf allen Websites und generische src-Bilder
 
 - Neuer globaler Schalter "All websites" im Viewer-Popup. Nach einmaliger Freigabe von *://*/* werden die Content-Skripte auf jeder http(s)-Seite registriert; ohne den Schalter bleibt die bisherige Freigabe pro Domain erhalten. Es kommen keine neuen Manifest-Berechtigungen hinzu, nur die bereits vorhandene optionale Host-Freigabe wird genutzt.
