@@ -576,35 +576,32 @@ browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message.type === "tiktok-get-csrf") {
     return (async () => {
-      let host;
-      try { host = new URL(sender?.url || sender?.tab?.url).hostname; }
-      catch { return { csrfToken: "", debug: { denied: true } }; }
-      if (host !== "tiktok.com" && !host.endsWith(".tiktok.com")) {
-        return { csrfToken: "", debug: { denied: true } };
+      // Only a top-level TikTok document may access its own cookie store.
+      // Never fall back to the extension's default store.
+      const denied = { csrfToken: "", debug: { denied: true } };
+      let url, tabUrl;
+      try {
+        url = new URL(sender?.url);
+        tabUrl = new URL(sender?.tab?.url);
+      } catch { return denied; }
+      const storeId = sender?.tab?.cookieStoreId;
+      if (sender?.frameId !== 0 ||
+          !Number.isInteger(sender?.tab?.id) ||
+          typeof storeId !== "string" || !storeId ||
+          url.protocol !== "https:" || url.origin !== tabUrl.origin ||
+          !(url.hostname === "tiktok.com" || url.hostname.endsWith(".tiktok.com"))) {
+        return denied;
       }
-      const filters = [
-        { url: "https://www.tiktok.com/", name: "tt_csrf_token" },
-        { domain: "tiktok.com", name: "tt_csrf_token" },
-        { domain: ".tiktok.com", name: "tt_csrf_token" },
-      ];
-      const tried = [];
-      for (const filter of filters) {
-        try {
-          const storeId = sender?.tab?.cookieStoreId;
-          const cookies = await browser.cookies.getAll(storeId ? { ...filter, storeId } : filter);
-          tried.push({ filter, count: cookies.length });
-          const csrfCookie = cookies.find((cookie) => cookie.name === "tt_csrf_token");
-          if (csrfCookie?.value) {
-            return {
-              csrfToken: csrfCookie.value,
-              debug: { tried, found: csrfCookie.domain + csrfCookie.path },
-            };
-          }
-        } catch (error) {
-          tried.push({ filter, error: error?.message || String(error) });
-        }
+      try {
+        const cookie = await browser.cookies.get({
+          url: url.href,
+          name: "tt_csrf_token",
+          storeId,
+        });
+        return { csrfToken: cookie?.value || "", debug: { found: Boolean(cookie?.value) } };
+      } catch {
+        return { csrfToken: "", debug: { found: false } };
       }
-      return { csrfToken: "", debug: { tried } };
     })();
   }
   if (message.type === "block-list-mutate") {
