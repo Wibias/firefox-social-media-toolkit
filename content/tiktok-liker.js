@@ -24,8 +24,9 @@
   }
 
   async function loadSettings() {
-    const stored = await browser.storage.sync.get(DEFAULTS);
-    settings = { ...DEFAULTS, ...stored };
+    let stored;
+    try { stored = await browser.runtime.sendMessage({ type: "get-liker-settings" }); } catch {}
+    settings = { ...DEFAULTS, ...stored, enabled: stored?.enabled === true };
     updateBadge();
     if (!settings.enabled) {
       cancelScheduledLike();
@@ -234,16 +235,9 @@
   });
 
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "sync") return;
-    if (changes.enabled) settings.enabled = changes.enabled.newValue;
-    if (changes.delaySeconds) settings.delaySeconds = changes.delaySeconds.newValue;
-    updateBadge();
-
-    if (!settings.enabled) {
-      cancelScheduledLike();
-      trackedVideoId = null;
-    } else {
-      checkVideo();
+    if ((area === "local" && changes.smbLikerLocal) ||
+        (area === "sync" && (changes.enabled || changes.delaySeconds))) {
+      loadSettings().then(() => checkVideo());
     }
   });
 
