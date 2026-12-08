@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Request host permissions directly from the user-action handler and fail closed if Firefox's permissions API is unavailable.
 - Cancel pending automatic likes when a TikTok tab becomes hidden.
 - Bind moderation jobs to a specific tab, window, cookie store and browser session.
 - Stop queued actions when relevant authentication cookies change; do not persist cookie values for this check.
