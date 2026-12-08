@@ -20,7 +20,21 @@ These integrations depend on website behavior and may stop working when platform
 
 Requires Firefox Desktop 142 or later. Android is not supported. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. Standard Firefox requires signing for permanent installation.
 
-The existing ID `social-media-blocker@local` is retained. Back up your blocklists and settings. The former standalone Instagram Media Sorter used separate storage; see [the migration guide](MIGRATION-2.9.0.md) and [German documentation](README.de.md). Disable overlapping old extensions during testing rather than uninstalling them.
+The existing ID `social-media-blocker@local` is retained. Back up blocklists and settings. For temporary tests, use a separate Firefox profile and disable overlapping old add-ons rather than uninstalling them.
+
+### Settings from standalone add-ons
+
+Firefox keeps storage separate across add-on IDs. Standalone Instagram Media Sorter users can paste their exported JSON into the toolkit's Media Sorter settings. To move settings from the old Blob Media Viewer, inspect that extension under `about:debugging#/runtime/this-firefox` and copy the JSON returned by:
+
+```js
+JSON.stringify(await browser.storage.local.get({enabledSites: [], extractDebug: false}), null, 2)
+```
+
+In **Media Viewer → Import / export settings**, paste the JSON, select **Import settings**, and grant the requested domains. The import merges settings without automatically enabling access to all websites. Reload affected pages and check the new setup before removing the old extension.
+
+### Media Viewer controls
+
+Enable the current domain (or explicitly allow **All websites**), then use the in-page **↗** control or **Open all in new tabs** from the viewer popup. `Alt+Shift+I` opens the first detected item. Zoom with the mouse wheel or +/−; double-click toggles fit and 100%. In the viewer, `0` or `R` resets zoom, and the arrow keys seek five seconds in video. Not every media source is available at its original resolution.
 
 ## Permissions and privacy
 
@@ -48,4 +62,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 2.9.21 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 2.9.22 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.

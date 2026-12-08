@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.22 (release candidate)
+
+- Refresh the Social Media Toolkit icon with a plum speech bubble and four tool tiles.
+- Separate moderation start from permission prompts. An empty queue does not initiate a request; missing or revoked access directs users to the dedicated control.
+- Consolidate viewer documentation and upgrade steps in the main readmes. Runtime import and export remain available.
+
+Unsigned preview; not a new signed release.
+
 ## 2.9.21 (release candidate)
 
 - Require Firefox Desktop 142 or newer; Android support is not declared.
@@ -54,7 +62,7 @@ Native CI and reproducible unsigned builds are required for this candidate. Live
 ## 2.9.15
 
 - Mindestabstand zwischen Instagram-Einzelabrufen von 1.200 auf 750 ms verkürzt. Weiterhin nur eine Anfrage gleichzeitig pro Profil-Tab; keine automatische Wiederholung bei Fehlern. Die Stopps bei HTTP 401/403/429 bleiben erhalten.
-- Sämtliche historischen Versionsnotizen in dieser Datei zusammengeführt. Die separate Migrationsanleitung und die Modul-Dokumentation bleiben erhalten.
+- Sämtliche historischen Versionsnotizen in dieser Datei zusammengeführt. Die früheren separaten Anleitungen sind inzwischen in den Haupt-Readmes zusammengeführt.
 
 ### Verifikation
 
@@ -195,7 +203,7 @@ Verification: 20 Node.js test scripts (including 2 new focused regression cases)
 
 ## 2.9.0
 
-Integration des Blob Media Viewers 1.0.92; siehe [Migrationsanleitung](MIGRATION-2.9.0.md).
+Integration des Blob Media Viewers 1.0.92; siehe [Upgrade-Hinweise](README.md#settings-from-standalone-add-ons).
 
 - Toolkit features, storage keys, original ID, platform-specific manifest scripts and badge stay in place.
 - Viewer remains available on any explicitly enabled HTTP(S) domain, not only social platforms. The original viewer UI, in-page controls, zoom, keyboard shortcuts, image and video extraction, profile-picture logic, streaming and fallback code are retained.
