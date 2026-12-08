@@ -18,13 +18,13 @@ These integrations depend on website behavior and may stop working when platform
 
 ## Installation and migration
 
-Requires Firefox 128 or later according to the current manifest; compatibility with that minimum must still be verified. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. Standard Firefox requires signing for permanent installation.
+Requires Firefox Desktop 142 or later. Android is not supported. Private-window execution is disabled in this release candidate. Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `manifest.json`. Standard Firefox requires signing for permanent installation.
 
 The existing ID `social-media-blocker@local` is retained. Back up your blocklists and settings. The former standalone Instagram Media Sorter used separate storage; see [the migration guide](MIGRATION-2.9.0.md) and [German documentation](README.de.md). Disable overlapping old extensions during testing rather than uninstalling them.
 
 ## Permissions and privacy
 
-The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Some features use authenticated platform requests and Firefox Sync settings. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
+The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Platform integrations use authenticated requests, covered by the manifest data declaration. Auto-liker preferences are local unless the optional technical-and-interaction data permission is granted for Firefox Sync. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
 
 ## Testing
 
@@ -48,4 +48,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 2.9.20 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 2.9.21 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
