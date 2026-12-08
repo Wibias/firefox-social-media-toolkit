@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Social Media Toolkit",
-  "version": "2.9.21",
+  "version": "2.9.22",
   "description": "Instagram, X, TikTok und Twitch: Moderation, Media Sorter, Auto-Liker und optionaler Media Viewer für Websites.",
   "permissions": [
     "storage",
@@ -42,13 +42,15 @@
     "default_popup": "popup/popup.html",
     "default_title": "Social Media Toolkit",
     "default_icon": {
-      "48": "icons/icon-48.svg",
-      "96": "icons/icon-96.svg"
+      "16": "icons/icon.svg",
+      "32": "icons/icon.svg",
+      "48": "icons/icon.svg",
+      "96": "icons/icon.svg"
     }
   },
   "icons": {
-    "48": "icons/icon-48.svg",
-    "96": "icons/icon-96.svg"
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
   },
   "background": {
     "scripts": [

@@ -1,12 +1,10 @@
-# Social Media Toolkit + Instagram Media Sorter (Firefox)
+# Social Media Toolkit
 
 Auto-Liker-Einstellungen werden lokal gespeichert. Firefox Sync ist nur mit optionaler Datenfreigabe möglich.
 
 Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 
 [English](README.md) | [Datenschutz](PRIVACY.md) | [Sicherheit](SECURITY.md) | [Changelog](CHANGELOG.md)
-
-Version 2.9.18; Zusammenschluss der gelieferten Social Media Toolkit 2.6.108 und Instagram Media Sorter 1.0.27.
 
 ## Funktionsumfang
 
@@ -18,15 +16,23 @@ Version 2.9.18; Zusammenschluss der gelieferten Social Media Toolkit 2.6.108 und
 - Das Popup startet auf der Plattform des aktiven Tabs; außerhalb der vier Seiten auf dem zuletzt geöffneten Bereich.
 - Fehlt beim Start der Blockierung ein Tab der Zielseite, wird die Seite inaktiv im Hintergrund geöffnet.
 
-## Wichtige Hinweise zu Daten und Installation
+## Installation und Upgrade
 
-- Die Hauptversion behält die **ID `social-media-blocker@local`**. Ein echtes signiertes Update unter dieser ID kann die vorhandene Toolkit-Blockliste übernehmen.
-- **Die Media-Sorter-Einstellungen der alten eigenständigen Erweiterung lassen sich aufgrund separater Firefox-Speicherbereiche nicht automatisch übernehmen.** In v2.7.4 lassen sich die Werte aber manuell per JSON importieren (siehe CHANGELOG.md, Version 2.7.4).
-- `*-test.xpi` verwendet eine **andere Test-ID** und hat deshalb einen leeren Datenbestand. Der Test ist isoliert und ist **kein Update** für das bisherige Toolkit.
-- Beide bisherigen Erweiterungen während des Tests **deaktivieren, nicht deinstallieren**. Insbesondere sonst doppelte Skript-Injektion/Buttons möglich.
-- Firefox Release benötigt eine signierte XPI für eine dauerhafte Installation. Unsigned XPI nur temporär unter `about:debugging#/runtime/this-firefox` laden. Die Signierung ist hier nicht durchgeführt.
-- Eigene Einstellungen/Blocklisten sichern, bevor ein altes Add-on gelöscht wird. Das Entfernen einer Firefox-Erweiterung kann ihre Storage-Daten löschen.
-- Installiert man die Test-ID und später die Haupt-ID, werden Testdaten nicht automatisch übernommen.
+Die Add-on-ID `social-media-blocker@local` bleibt unverändert. Sichere Blocklisten und Einstellungen. Nutze für temporäre Tests ein separates Profil und deaktiviere überlappende Add-ons, statt sie zu deinstallieren. In Firefox Release ist eine signierte XPI für die dauerhafte Installation erforderlich. Zum temporären Test `manifest.json` unter `about:debugging#/runtime/this-firefox` laden.
+
+### Einstellungen eigenständiger Add-ons übernehmen
+
+Firefox trennt die Daten verschiedener Add-on-IDs. Alte Media-Sorter-Einstellungen lassen sich per JSON in den Media-Sorter-Einstellungen importieren. Für den alten Blob Media Viewer unter `about:debugging#/runtime/this-firefox` die Erweiterung untersuchen und das JSON aus ihrer Konsole kopieren:
+
+```js
+JSON.stringify(await browser.storage.local.get({enabledSites: [], extractDebug: false}), null, 2)
+```
+
+Unter **Media Viewer → Import / export settings** das JSON einfügen, **Import settings** drücken und die benötigten Domains freigeben. Der Import führt Einstellungen zusammen und schaltet nicht automatisch alle Websites frei. Lade betroffene Seiten neu und prüfe das Ergebnis, bevor du das alte Add-on entfernst.
+
+### Media Viewer bedienen
+
+Aktiviere die aktuelle Domain oder ausdrücklich **All websites**. Öffne Medien über **↗** neben einem Fund oder gesammelt mit **Open all in new tabs** im Viewer-Popup. `Alt+Shift+I` öffnet den ersten Fund. Zoome mit Mausrad oder +/−. Ein Doppelklick wechselt zwischen Einpassen und 100 %. `0` oder `R` setzt den Zoom zurück, die Pfeiltasten springen im Video fünf Sekunden. Nicht jede Quelle ist in Originalauflösung verfügbar.
 
 ## Reproduzierbarer XPI-Build
 
@@ -56,7 +62,7 @@ Beim Hover oder Tastaturfokus werden Views unten rechts angezeigt, ohne native L
 
 ## Versionshistorie
 
-Alle Versionsnotizen stehen in [CHANGELOG.md](CHANGELOG.md). Neue Releases werden ausschließlich dort ergänzt. Die separate [Migrationsanleitung](MIGRATION-2.9.0.md) beschreibt den Viewer-Import.
+Alle Versionsnotizen stehen in [CHANGELOG.md](CHANGELOG.md). Die Upgrade-Hinweise stehen oben.
 
 ## Private Fenster
 
