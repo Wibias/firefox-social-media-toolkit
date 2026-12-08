@@ -174,7 +174,7 @@
   }
 
   function performLike(videoId) {
-    if (!settings.enabled) return;
+    if (!settings.enabled || document.hidden) return;
     if (getVideoId(getActiveVideo()) !== videoId) return;
     if (likedVideos.has(videoId)) return;
 
@@ -196,7 +196,7 @@
   }
 
   function scheduleLike(videoId) {
-    if (!settings.enabled || !videoId || likedVideos.has(videoId)) return;
+    if (!settings.enabled || document.hidden || !videoId || likedVideos.has(videoId)) return;
     if (scheduledForVideoId === videoId) return;
 
     cancelScheduledLike();
@@ -213,7 +213,7 @@
   }
 
   function checkVideo() {
-    if (!settings.enabled) return;
+    if (!settings.enabled || document.hidden) return;
 
     const activeVideo = getActiveVideo();
     const videoId = getVideoId(activeVideo);
@@ -225,6 +225,13 @@
       scheduleLike(videoId);
     }
   }
+
+  // A queued action must never carry over into a background tab.
+  document.addEventListener("visibilitychange", () => {
+    cancelScheduledLike();
+    trackedVideoId = null;
+    if (!document.hidden) checkVideo();
+  });
 
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "sync") return;
