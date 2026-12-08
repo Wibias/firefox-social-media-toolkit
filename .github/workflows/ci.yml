@@ -18,3 +18,10 @@ jobs:
             echo "Testing $file"
             node --test "$file" || exit 1
           done
+      - name: Verify reproducible unsigned package
+        run: |
+          python3 scripts/build_xpi.py --output-dir "${RUNNER_TEMP}/xpi-first"
+          python3 scripts/build_xpi.py --output-dir "${RUNNER_TEMP}/xpi-second"
+          diff -r "${RUNNER_TEMP}/xpi-first" "${RUNNER_TEMP}/xpi-second"
+          cd "${RUNNER_TEMP}/xpi-first"
+          sha256sum --check *.xpi.sha256
