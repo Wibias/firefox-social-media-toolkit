@@ -654,6 +654,44 @@ browser.runtime.onMessage.addListener((message, sender) => {
   return undefined;
 });
 
+// A cookie-store binding alone cannot distinguish logins in that store.
+// Stop conservatively on observed changes to known authentication cookies.
+// Only cookie metadata is used; values are not copied, logged or persisted.
+const JOB_AUTH_COOKIES = Object.freeze({
+  instagram: { domains: ["instagram.com"], names: ["sessionid", "ds_user_id"] },
+  x: { domains: ["x.com", "twitter.com"], names: ["auth_token", "twid"] },
+  tiktok: { domains: ["tiktok.com"], names: ["sessionid", "sessionid_ss", "sid_tt", "uid_tt", "uid_tt_ss"] },
+  twitch: { domains: ["twitch.tv"], names: ["auth-token"] },
+});
+
+function onJobAuthCookieChanged(change) {
+  const { name, domain, storeId } = change?.cookie || {};
+  if (typeof name !== "string" || typeof domain !== "string" || typeof storeId !== "string") return;
+  const host = domain.toLowerCase().replace(/^\./, "");
+  const platforms = Object.keys(JOB_AUTH_COOKIES).filter(platform => {
+    const rule = JOB_AUTH_COOKIES[platform];
+    return rule.names.includes(name) &&
+      rule.domains.some(root => host === root || host.endsWith("." + root));
+  });
+  if (!platforms.length) return;
+  return serializeJob(async () => {
+    const job = await getJob();
+    if (job?.status !== "running" || !platforms.includes(job.platform) ||
+        job.executionContext?.cookieStoreId !== storeId) return;
+    job.status = "stopped";
+    job.lastMessage = "Anmeldesitzung hat sich geändert. Bitte Konto prüfen und Blockierung erneut starten.";
+    job.processingUsername = null;
+    job.processingStartedAt = null;
+    job.updatedAt = Date.now();
+    await saveJob(job);
+    await clearJobAlarm();
+  });
+}
+
+browser.cookies?.onChanged?.addListener(change => {
+  Promise.resolve(onJobAuthCookieChanged(change)).catch(() => {});
+});
+
 browser.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== ALARM_NAME) return;
   processQueue().catch(() => {});
