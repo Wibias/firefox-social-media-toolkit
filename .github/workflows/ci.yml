@@ -12,4 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - run: node --version
-      - run: node --test tests/*.test.mjs tests/twitch-block-regression.mjs
+      - run: node --test tests/*.test.mjs tests/twitch-block-regression.mjs tests/x-tab-isolation.mjs
