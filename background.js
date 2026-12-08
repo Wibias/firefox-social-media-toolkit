@@ -140,6 +140,88 @@ async function removeUsernameFromBlockList(platform, username) {
   return mutateBlockList(platform, username, "remove");
 }
 
+// Auto-liker preferences are local unless the user grants Firefox's optional
+// technical/settings data permission. Legacy sync values are read once to
+// preserve existing settings; without consent no new sync writes are made.
+const LIKER_LOCAL_KEY = "smbLikerLocal";
+const LIKER_DEFAULTS = { enabled: false, delaySeconds: 3 };
+let likerSettingsQueue = Promise.resolve();
+
+function serializeLikerSettings(operation) {
+  const result = likerSettingsQueue.then(operation);
+  likerSettingsQueue = result.catch(() => {});
+  return result;
+}
+
+function normalizeLikerSettings(value) {
+  const delay = value?.delaySeconds;
+  return {
+    enabled: value?.enabled === true,
+    delaySeconds: typeof delay === "number" && Number.isFinite(delay) && delay >= 1 && delay <= 30
+      ? delay : LIKER_DEFAULTS.delaySeconds,
+  };
+}
+
+async function hasLikerSyncConsent() {
+  try {
+    return await browser.permissions.contains({ data_collection: ["technicalAndInteraction"] }) === true;
+  } catch {
+    return false;
+  }
+}
+
+async function readLikerSettingsLocked() {
+  const local = (await browser.storage.local.get(LIKER_LOCAL_KEY))[LIKER_LOCAL_KEY];
+  const maySync = await hasLikerSyncConsent();
+  let current = normalizeLikerSettings(local);
+  if (maySync || local === undefined || local === null) {
+    try {
+      current = normalizeLikerSettings(await browser.storage.sync.get(current));
+    } catch {}
+  }
+  if (!local || local.enabled !== current.enabled || local.delaySeconds !== current.delaySeconds) {
+    await browser.storage.local.set({ [LIKER_LOCAL_KEY]: current });
+  }
+  return current;
+}
+
+function getLikerSettings() {
+  return serializeLikerSettings(readLikerSettingsLocked);
+}
+
+function saveLikerSettings(partial) {
+  return serializeLikerSettings(async () => {
+    const current = await readLikerSettingsLocked();
+    if (typeof partial?.enabled === "boolean") current.enabled = partial.enabled;
+    if (typeof partial?.delaySeconds === "number" && Number.isFinite(partial.delaySeconds)
+        && partial.delaySeconds >= 1 && partial.delaySeconds <= 30) {
+      current.delaySeconds = partial.delaySeconds;
+    }
+    if (await hasLikerSyncConsent()) {
+      await browser.storage.sync.set(current);
+    }
+    await browser.storage.local.set({ [LIKER_LOCAL_KEY]: current });
+    return current;
+  });
+}
+
+function notifyLikerSettingsChanged() {
+  updateBadge().catch(() => {});
+  browser.tabs.query({ url: "*://*.tiktok.com/*" }).then(tabs => {
+    for (const tab of tabs) {
+      browser.tabs.sendMessage(tab.id, { type: "settings-updated" }).catch(() => {});
+    }
+  }).catch(() => {});
+}
+
+for (const event of [browser.permissions?.onAdded, browser.permissions?.onRemoved]) {
+  event?.addListener(change => {
+    if (change.data_collection?.includes("technicalAndInteraction")) {
+      notifyLikerSettingsChanged();
+    }
+  });
+}
+
 async function updateBadge() {
   const entries = await getAllBlockEntries();
   if (entries.length > 0) {
@@ -147,7 +229,7 @@ async function updateBadge() {
     browser.action.setBadgeBackgroundColor({ color: "#1d9bf0" });
     return;
   }
-  const liker = await browser.storage.sync.get({ enabled: false });
+  const liker = await getLikerSettings();
   if (liker.enabled) {
     browser.action.setBadgeText({ text: "L" });
     browser.action.setBadgeBackgroundColor({ color: "#25d366" });
@@ -585,6 +667,11 @@ async function probeContentScripts(platform) {
 }
 
 browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "get-liker-settings") return getLikerSettings();
+  if (message?.type === "set-liker-settings") {
+    if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
+    return saveLikerSettings(message.settings);
+  }
   if (message.type === "repair-content-scripts") {
     return repairContentScripts(message.platform);
   }
@@ -686,9 +773,9 @@ browser.runtime.onInstalled.addListener(() => {
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area === "sync" && changes.enabled) {
-    updateBadge().catch(() => {});
-    return;
+  if ((area === "sync" && (changes.enabled || changes.delaySeconds)) ||
+      (area === "local" && changes[LIKER_LOCAL_KEY])) {
+    notifyLikerSettingsChanged();
   }
   if (area !== "local") return;
   if (changes[BLOCK_LIST_KEY]) updateBadge().catch(() => {});
