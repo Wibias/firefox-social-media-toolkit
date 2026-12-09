@@ -876,9 +876,26 @@ const JOB_AUTH_COOKIES = Object.freeze({
 
 const pendingAuthOverwrites = new Map();
 
+function isInstagramAuthHost(host) {
+  return host === "instagram.com" || host.endsWith(".instagram.com");
+}
+
+function isForeignInstagramPartition(cookie) {
+  const topLevelSite = cookie.partitionKey?.topLevelSite;
+  if (!topLevelSite) return false;
+  try {
+    const site = new URL(topLevelSite);
+    return (site.protocol === "https:" || site.protocol === "http:") &&
+      !isInstagramAuthHost(site.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function authCookieIdentity(cookie) {
+  const instagram = isInstagramAuthHost(cookie.domain.toLowerCase().replace(/^\./, ""));
   return JSON.stringify([cookie.storeId, cookie.name, cookie.domain, cookie.path,
-    cookie.hostOnly, cookie.httpOnly, cookie.secure, cookie.sameSite, cookie.session,
+    cookie.hostOnly, cookie.httpOnly, cookie.secure, instagram ? null : cookie.sameSite, cookie.session,
     cookie.firstPartyDomain, cookie.partitionKey?.topLevelSite,
     cookie.partitionKey?.hasCrossSiteAncestor]);
 }
@@ -942,7 +959,7 @@ function onJobAuthCookieChanged(change) {
     return rule.names.includes(name) &&
       rule.domains.some(root => host === root || host.endsWith("." + root));
   });
-  if (!platforms.length) return;
+  if (!platforms.length || (isInstagramAuthHost(host) && isForeignInstagramPartition(change.cookie))) return;
   const { cookie, cause, removed } = change;
   const receivedAt = Date.now();
   const key = authCookieIdentity(cookie);

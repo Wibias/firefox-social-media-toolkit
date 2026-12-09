@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11.3 (release candidate)
+
+- Prevent Instagram queues from stopping on unrelated embedded-site cookies or a SameSite metadata refresh. Session changes and logout still stop the queue.
+
 ## 2.11.2 (release candidate)
 
 - Fix the toolbar popup collapsing into a narrow column in Firefox and Waterfox.
