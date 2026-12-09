@@ -11,11 +11,12 @@ async function setup(){
   const state={blockList:[]}, session={}, requests=[], alarms=[], cookieQueries=[], listeners=[];
   const event=()=>({addListener(){}});
   const authCookie={name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
+  const instagramCookie={name:"sessionid",domain:".instagram.com",storeId:"firefox-container-1",path:"/",value:"ig-fixture",sameSite:"lax"};
   const browser={
     storage:{local:{async get(key){await tick();if(typeof key==='string')return {[key]:structuredClone(state[key])};return {...key,...structuredClone(state)};},async set(value){await tick();Object.assign(state,structuredClone(value));}},sync:{get:async d=>d},session:{async get(key){return {[key]:session[key]};},async set(value){Object.assign(session,value);}},onChanged:event()},
     alarms:{clear:async()=>true,create:async(name,info)=>{alarms.push(info.when);},onAlarm:event()},
     runtime:{onMessage:{addListener(fn){listeners.push(fn);}},onStartup:event(),onInstalled:event()},
-    cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}, async getAll({domain}){return domain === 'x.com' ? [authCookie] : [];}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
+    cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}, async getAll({domain}){return domain === 'x.com' ? [authCookie] : domain === 'instagram.com' ? [instagramCookie] : [];}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
   };
   const api=platform=>(username,context)=>{const wait=deferred();requests.push({platform,username,context,...wait});return wait.promise;};
   const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,TextEncoder,setTimeout:(fn, delay) => delay === 200 ? setTimeout(fn, delay) : 1,clearTimeout,SocialMediaBlockApi:{prepareJobContext:async(platform,initiatingTabId)=>{if(!Number.isInteger(initiatingTabId))throw new Error('No start tab');return {tabId:initiatingTabId,cookieStoreId:'firefox-container-1',windowId:1};},blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
@@ -266,3 +267,34 @@ test("bookmarks are opt-in and retain a normalized post link, not media", async 
   await ask("remove",{url:e.state.postBookmarks[0].url});
   assert.equal(e.state.postBookmarks.length,0);
 });
+
+for (const [label, change, expected] of [
+  ["foreign top-level partition", {partitionKey:{topLevelSite:"https://example.test"},value:"third-party"}, "running"],
+  ["same-site partition", {partitionKey:{topLevelSite:"https://www.instagram.com"},value:"other"}, "stopped"],
+  ["SameSite metadata only", {sameSite:"no_restriction"}, "running"],
+  ["changed token and metadata", {sameSite:"no_restriction",value:"other"}, "stopped"],
+  ["logout", null, "stopped"],
+]) {
+  test("Instagram auth: " + label, async () => {
+    const e = await setup();
+    await e.run('startJob("instagram",["fixture"],1000,7)');
+    const cookie = {name:"sessionid",domain:".instagram.com",storeId:"firefox-container-1",
+      path:"/",value:"ig-fixture",sameSite:"lax"};
+    const notify = event => e.run("onJobAuthCookieChanged(" + JSON.stringify(event) + ")");
+    await new Promise(resolve => setTimeout(resolve, 5));
+    if (change?.partitionKey) {
+      await notify({cookie:{...cookie,...change},removed:false,cause:"explicit"});
+    } else if (change) {
+      const replacement = {...cookie,...change};
+      const overwrite = notify({cookie:replacement,removed:true,cause:"overwrite"});
+      await notify({cookie:replacement,removed:false,cause:"explicit"});
+      await overwrite;
+    } else {
+      await notify({cookie,removed:true,cause:"explicit"});
+    }
+    assert.equal(e.state["smb-job:instagram"].status,expected);
+    assert.deepEqual(e.state["smb-job:instagram"].queue,["fixture"]);
+    assert.equal(e.requests.length,0);
+    assert.ok(!JSON.stringify([e.state,e.session]).includes("ig-fixture"));
+  });
+}
