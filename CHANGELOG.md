@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11.1 (release candidate)
+
+- Publish the unsigned XPI and its SHA-256 checksum as direct GitHub Release downloads alongside the existing ZIP.
+
 ## 2.11.0 (release candidate)
 
 - Start multiple platform block lists together from open tabs in the same Firefox window and container.
