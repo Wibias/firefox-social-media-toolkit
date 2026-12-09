@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.11.0 (release candidate)
 
-- Run independent block queues across platforms and start eligible queues together. Each platform keeps its own session, wait times and stop control.
+- Start multiple platform block lists together from open tabs in the same Firefox window and container.
+- Each platform keeps its own queue, rate-limit wait, status and stop control; a hold on one platform does not stop the others.
+- Running queues from older versions stay on the block list and must be restarted explicitly after upgrading.
 
 ## 2.10.0 (release candidate)
 
