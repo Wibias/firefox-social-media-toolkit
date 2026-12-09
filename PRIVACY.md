@@ -5,8 +5,9 @@
 ## Data handled
 
 - Moderation: user-selected social-media account names, the block list, job progress and diagnostic messages are handled in Firefox extension storage.
+- Optional reading list: off by default. Saving explicitly stores a normalized post URL and optional note locally. It never keeps media bytes, temporary Blob/CDN URLs, or syncs entries. Other browser caches and explicit exports are separate.
 - Authenticated actions: Instagram, X, TikTok and Twitch features use the user's existing sessions, including cookies or session tokens where required. Account actions are sent to the corresponding platform.
-- Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. This guard does not copy, persist or log cookie values. It cannot prove the identity of the signed-in account or undo requests already dispatched.
+- Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. For a job, the guard compares an overwrite against salted authentication-cookie digests held only in Firefox extension session storage. Raw cookie values are not stored or logged by the guard. It cannot prove the identity of the signed-in account or undo requests already dispatched.
 - Media sorting: Instagram post identifiers, media URLs, dates and engagement metadata are read from pages and platform requests.
 - Media viewer: enabled-site settings and diagnostics are stored locally. Media URLs, page metadata, images and video bytes can be processed or fetched for display. Some requests use site authentication; permitted TikTok CDN downloads use a restricted URL and size policy.
 - TikTok auto-liker: enablement and delay preferences are stored locally. When the optional technical-and-interaction data permission is granted, Firefox Sync can synchronize these preferences through the user's Mozilla account.

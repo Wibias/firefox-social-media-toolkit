@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.0 (release candidate)
+
+- Redesign the dark popup, and use subtle platform accents on the Media Viewer controls.
+
+- Keep account-bound moderation running when Firefox refreshes an identical authentication cookie; real or uncertain changes still stop the queue.
+- Add per-account outcomes, Instagram CSV export, an on-demand single-tab media gallery and decoded resolution with fallback indication.
+- Add an optional local post-link and note list, off by default. It does not store media bytes, Blob URLs or CDN URLs or sync any list content.
+
 ## 2.9.22 (release candidate)
 
 - Refresh the Social Media Toolkit icon with a plum speech bubble and four tool tiles.

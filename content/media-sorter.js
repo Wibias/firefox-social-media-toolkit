@@ -513,7 +513,11 @@
     load.type = "button";
     load.className = "igsv-load igsv-all";
     load.textContent = "Alle laden";
-    element.append(count, metrics, load);
+    const exportButton = document.createElement("button");
+    exportButton.type = "button";
+    exportButton.className = "igsv-btn igsv-export";
+    exportButton.textContent = "Geladene Beiträge als CSV";
+    element.append(count, metrics, load, exportButton);
     element.addEventListener("click", handleBarClick);
     return element;
   }
@@ -725,10 +729,37 @@
     }
   }
 
+  function exportVisiblePosts() {
+    if (!ownInstagram) return;
+    const rows = api.sortItems(collectItems(), {sort:settings.sort})
+      .filter(item => api.isVisible(item.type,settings.filter));
+    const seen = new Set();
+    const lines = ["URL,Typ,Likes,Kommentare,Views"];
+    for (const item of rows) {
+      if (seen.has(item.code) || !/^[\w-]{8,64}$/.test(item.code)) continue;
+      seen.add(item.code);
+      const type = ["photo","video","carousel"].includes(item.type) ? item.type : "";
+      const number = value => Number.isFinite(value) && value >= 0 ? Math.trunc(value) : "";
+      lines.push([new URL("/p/" + item.code + "/", location.origin).href,type,number(item.likes),
+        number(item.comments),number(item.views)].join(","));
+    }
+    if (lines.length < 2) return;
+    const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"],{type:"text/csv;charset=utf-8"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "instagram-sortierte-beitraege.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function handleBarClick(event) {
     const button = event.target.closest("button");
     if (!button || !bar || !bar.contains(button)) return;
 
+    if (button.classList.contains("igsv-export")) {
+      exportVisiblePosts();
+      return;
+    }
     if (button.dataset.filter) {
       cancelLoadAll();
       settings.filter = button.dataset.filter;

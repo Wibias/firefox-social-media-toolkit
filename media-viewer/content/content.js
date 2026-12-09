@@ -838,7 +838,7 @@
     }
   }
 
-  async function openImage(url, kind, onProgress) {
+  async function openImage(url, kind, onProgress, gallery) {
     // Always deliver a complete media blob so the viewer can seek freely.
     try {
       recordDebug("blob-open", { kind });
@@ -852,6 +852,7 @@
       const result = await utils.withTimeout(
         browser.runtime.sendMessage({
           type: "openBlobMedia",
+          ...(gallery ? {gallery} : {}),
           bytes: media.bytes,
           kind,
           mimeType: media.mimeType,
@@ -1064,7 +1065,7 @@
     }
   }
 
-  async function openPlainImageSource(image, url, srcUrls) {
+  async function openPlainImageSource(image, url, srcUrls, gallery) {
     recordDebug("plain-image", { shortcode: instagramShortcode() || "", path: safeUrlPath(url) });
     if (!isInstagramPage) {
       // Same-origin files (for example /fileadmin/...) often reject hotlinks
@@ -1075,13 +1076,13 @@
         if (sameOrigin) {
           const image = await fetchImageBytes(url);
           if (image) {
-            return openBlobBytes(image.bytes, image.mimeType);
+            return openBlobBytes(image.bytes, image.mimeType, gallery);
           }
         }
       } catch {
         // Fall through to URL mode.
       }
-      return openPlainImage(url, srcUrls || []);
+      return openPlainImage(url, srcUrls || [], gallery);
     }
     const payloadUrls = await getPayloadImageCandidates(instagramShortcode(), url);
     recordDebug("plain-payload", { candidates: payloadUrls.length });
@@ -1093,12 +1094,12 @@
     if (isProfileHeaderImage(image) && candidates[0]) {
       try {
         const bytes = await fetchProfileImageBytes(candidates[0]);
-        return openBlobBytes(bytes, "image/jpeg");
+        return openBlobBytes(bytes, "image/jpeg", gallery);
       } catch {
         // The signed CDN URL can still be shown directly as a fallback.
       }
     }
-    return openPlainImage(candidates[0] || url, candidates);
+    return openPlainImage(candidates[0] || url, candidates, gallery);
   }
 
   function getPlainImageUrl(image) {
@@ -1153,7 +1154,7 @@
     return fallback ? [fallback] : [];
   }
 
-  async function openPlainImage(url, srcUrls) {
+  async function openPlainImage(url, srcUrls, gallery) {
     try {
       recordDebug("open-viewer", {
         mode: "url",
@@ -1163,6 +1164,7 @@
       const result = await utils.withTimeout(
         browser.runtime.sendMessage({
           type: "openPlainImage",
+          ...(gallery ? {gallery} : {}),
           srcUrl: url,
           srcUrls: Array.isArray(srcUrls) ? srcUrls : [],
           kind: "image"
@@ -1197,11 +1199,12 @@
     return bytes;
   }
 
-  async function openBlobBytes(bytes, mimeType) {
+  async function openBlobBytes(bytes, mimeType, gallery) {
     try {
       const result = await utils.withTimeout(
         browser.runtime.sendMessage({
           type: "openBlobMedia",
+          ...(gallery ? {gallery} : {}),
           bytes,
           kind: "image",
           mimeType: mimeType || "image/jpeg"
@@ -1268,10 +1271,10 @@
     return { opened, requested: items.length };
   }
 
-  async function openItem(item) {
+  async function openItem(item, gallery) {
     return item.mode === "url"
-      ? openPlainImageSource(item.image, item.url, item.urls)
-      : openImage(item.url, item.kind);
+      ? openPlainImageSource(item.image, item.url, item.urls, gallery)
+      : openImage(item.url, item.kind, undefined, gallery);
   }
 
   function shortErrorLabel(message) {
@@ -2129,7 +2132,27 @@
     scheduleLayout();
   }
 
+  let activeGallery = null;
+
+  async function startGallery() {
+    const items = getBlobMediaItems().slice(0, 100);
+    if (!items.length) return {opened:false,error:"No media found."};
+    const registration = await browser.runtime.sendMessage({type:"registerBlobGallery",count:items.length});
+    if (typeof registration?.id !== "string") return {opened:false,error:"Could not start gallery."};
+    activeGallery = {id:registration.id,items};
+    return openItem(items[0],{id:registration.id,index:0});
+  }
+
   function handleMessage(message) {
+    if (message?.type === "openMediaGallery") return startGallery();
+    if (message?.type === "readGalleryItem") {
+      const current = activeGallery;
+      if (!current || current.id !== message.id || !Number.isInteger(message.index) ||
+          message.index < 0 || message.index >= current.items.length) {
+        return Promise.resolve({opened:false,error:"The gallery expired. Open it again from the source tab."});
+      }
+      return openItem(current.items[message.index], {id:current.id,index:message.index});
+    }
     if (message?.type === "getBlobImages") {
       return Promise.resolve({ images: getBlobImages() });
     }

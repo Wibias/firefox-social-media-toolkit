@@ -231,3 +231,17 @@ body {
 .debug-panel[hidden] {
   display: none;
 }
+
+body{background:#141619}
+
+:root { --viewer-accent:#9ac8fc; }
+
+:root[data-viewer-platform="instagram"] { --viewer-accent:#f6a0c9; }
+:root[data-viewer-platform="tiktok"] { --viewer-accent:#74e9e3; }
+:root[data-viewer-platform="twitch"] { --viewer-accent:#c2a8ff; }
+:root[data-viewer-platform="x"] { --viewer-accent:#e0e6ed; }
+
+.zoom-controls { background:#202329; border-color:#535a64; box-shadow:none; max-width:calc(100% - 32px); flex-wrap:wrap; }
+.zoom-controls button, .zoom-controls button:hover { background:#2e333a; color:var(--viewer-accent); }
+.zoom-controls button:hover:not(:disabled) { background:#3a424c; }
+.volume-controls input[type="range"] { accent-color:var(--viewer-accent); }

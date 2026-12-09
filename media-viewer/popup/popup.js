@@ -4,6 +4,7 @@
   const sitesApi = globalThis.BlobViewerSites;
   const summary = document.querySelector("#summary");
   const openAll = document.querySelector("#open-all");
+  const openGallery = document.querySelector("#open-gallery");
   const refresh = document.querySelector("#refresh");
   const siteHostEl = document.querySelector("#site-host");
   const siteNoteEl = document.querySelector("#site-note");
@@ -169,11 +170,13 @@
 
     scanInFlight = true;
     openAll.disabled = true;
+    if (openGallery) openGallery.disabled = true;
     refresh.disabled = true;
 
     try {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
       activeTab = tab || null;
+      document.documentElement.dataset.viewerPlatform = globalThis.SocialMediaPlatforms.forUrl(activeTab?.url) ?? "";
       const host = pageHost(activeTab);
       renderSites();
 
@@ -201,6 +204,7 @@
         ? "No blob: images or videos found on this page."
         : `${count} blob media item${count === 1 ? "" : "s"} ready to open at full size.`);
       openAll.disabled = count === 0;
+      if (openGallery) openGallery.disabled = count === 0;
     } catch {
       setSummary("The page did not respond. Enable the site, reload it, then rescan.");
     } finally {
@@ -295,6 +299,19 @@
     } finally {
       openAll.disabled = false;
     }
+  });
+
+  openGallery?.addEventListener("click", async () => {
+    if (!activeTab?.id) return;
+    openGallery.disabled = true;
+    setSummary("Loading first gallery item…");
+    try {
+      const result = await globalThis.BlobImageViewerUtils.withTimeout(
+        browser.tabs.sendMessage(activeTab.id, {type:"openMediaGallery"}), openAllTimeoutMs);
+      setSummary(result?.opened ? "Gallery opened." : result?.error || "No gallery item could be opened.");
+    } catch {
+      setSummary("Gallery unavailable. The source page may no longer be reachable.");
+    } finally { openGallery.disabled = false; }
   });
 
   refresh.addEventListener("click", () => {

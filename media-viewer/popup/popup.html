@@ -9,8 +9,16 @@
   <body>
     <main class="panel">
       <a class="back-link" href="../../popup/popup.html">← Social Media Toolkit</a>
-      <p class="eyebrow">BLOB MEDIA VIEWER</p>
-      <h1>Full-size media</h1>
+      <h1>Media Viewer</h1>
+
+      <section class="media-actions" aria-label="Media on this page">
+      <p id="summary" class="summary">Scanning the current page…</p>
+      <button id="open-gallery" class="primary" type="button" disabled>Open gallery</button>
+      <button id="open-all" class="secondary" type="button" disabled>Open all in new tabs</button>
+      <p class="hint">On enabled sites, use the ↗ button beside each blob image or video. Shortcut: Alt+Shift+I for the first one.</p>
+
+      <button id="refresh" class="secondary" type="button">Rescan page</button>
+      </section>
 
       <section class="site-card" id="site-card">
         <div class="site-row">
@@ -45,10 +53,7 @@
         </div>
       </section>
 
-      <p id="summary" class="summary">Scanning the current page…</p>
-      <button id="open-all" class="primary" type="button" disabled>Open all in new tabs</button>
-      <p class="hint">On enabled sites, use the ↗ button beside each blob image or video. Shortcut: Alt+Shift+I for the first one.</p>
-
+      <details class="advanced-media"><summary>Extraction diagnostics</summary>
       <label class="debug-row" for="extract-debug">
         <span>
           <span class="site-label">Extract debug</span>
@@ -66,7 +71,7 @@
         <span class="toggle-row"><input type="checkbox" id="tiktok-early-tracing" /><span class="toggle-switch"></span></span>
       </label>
 
-      <button id="refresh" class="secondary" type="button">Rescan page</button>
+      </details>
 
       <section class="enabled-list" id="enabled-list-wrap" hidden>
         <p class="site-label">Enabled domains</p>
@@ -82,6 +87,7 @@
         <p id="migration-status" role="status" aria-live="polite"></p>
       </details>
     </main>
+    <script src="../../lib/platform-detect.js"></script>
     <script src="../lib/site-settings.js"></script>
     <script src="../lib/blob-image-utils.js"></script>
     <script src="popup.js"></script>

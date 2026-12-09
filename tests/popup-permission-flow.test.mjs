@@ -4,7 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const popup = await readFile(new URL("../popup/popup.js", import.meta.url), "utf8");
-const handler = popup.slice(popup.indexOf("async function startModerationFromPopup()"), popup.indexOf('startBtn.addEventListener("click", startModerationFromPopup)'));
+const handler = popup.slice(popup.indexOf("async function startModerationFromPopup("), popup.indexOf('startBtn.addEventListener("click", startModerationFromPopup)'));
 
 function setup({ users = [], granted = false, changePlatform = false } = {}) {
   const calls = [];
@@ -22,7 +22,7 @@ function setup({ users = [], granted = false, changePlatform = false } = {}) {
     },
     async refreshPermissionBanner() { calls.push(["show-permission"]); },
     async refreshBlockerJob() { calls.push(["refresh"]); },
-    browser: { tabs: { query: async () => [{ id: 8 }] }, runtime: { async sendMessage(message) { calls.push(["send", message.type, message.initiatingTabId]); } } },
+    browser: { tabs: { query: async () => [{ id: 8 }] }, runtime: { async sendMessage(message) { calls.push(["send", message.type, message.initiatingTabId]); if (message.type === "retry-job-account") calls.push(["retry",message.username,Object.hasOwn(message,"usernames")]); } } },
   });
   vm.runInContext(handler, ctx);
   return { calls, ctx, run: () => vm.runInContext("startModerationFromPopup()", ctx) };
@@ -48,4 +48,10 @@ test("granted permission can start from the original tab; a platform change canc
   const changed = setup({ users: ["fixture"], granted: true, changePlatform: true });
   await changed.run();
   assert.deepEqual(changed.calls, [["check", "tiktok"]]);
+});
+
+test("explicit retry submits only one account and uses the same permission guard", async () => {
+  const grant = setup({users:["fixture","other"],granted:true});
+  await vm.runInContext('startModerationFromPopup("fixture")',grant.ctx);
+  assert.deepEqual(grant.calls,[["check","tiktok"],["send","retry-job-account",8],["retry","fixture",false],["refresh"]]);
 });
