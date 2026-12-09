@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Run independent block queues across platforms and start eligible queues together. Each platform keeps its own session, wait times and stop control.
+
 ## 2.10.0 (release candidate)
 
 - Redesign the dark popup, and use subtle platform accents on the Media Viewer controls.
