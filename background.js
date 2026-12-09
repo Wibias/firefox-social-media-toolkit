@@ -1,6 +1,6 @@
 "use strict";
 
-const STORAGE_KEY = "job";
+const JOB_KEY_PREFIX = "smb-job:";
 const BLOCK_LIST_KEY = "blockList";
 const FAST_MODE_KEY = "blockerFastMode";
 const ALARM_NAME = "smb-job-tick";
@@ -72,13 +72,17 @@ const CONTENT_SCRIPT_TABS = {
   twitch: ["*://*.twitch.tv/*", "*://twitch.tv/*"],
 };
 
-let loopRunning = false;
-let wakeTimer = null;
-let jobMutationQueue = Promise.resolve();
+const PLATFORM_KEYS = Object.keys(CONTENT_SCRIPT_FILES);
+const queueStates = new Map(PLATFORM_KEYS.map(platform => [platform, {
+  running: false, timer: null, mutations: Promise.resolve()
+}]));
 let listMutationQueue = Promise.resolve();
-function serializeJob(operation) {
-  const result = jobMutationQueue.then(operation);
-  jobMutationQueue = result.catch(() => {});
+let sessionCreation;
+function serializeJob(platform, operation) {
+  const state = queueStates.get(platform);
+  if (!state) return Promise.reject(new Error("Unbekannte Plattform."));
+  const result = state.mutations.then(operation);
+  state.mutations = result.catch(() => {});
   return result;
 }
 function mutateBlockList(platform, username, operation) {
@@ -123,13 +127,14 @@ function pushDebugLog(job, message) {
   if (job.debugLog.length > 12) job.debugLog = job.debugLog.slice(-12);
 }
 
-async function getJob() {
-  const stored = await browser.storage.local.get(STORAGE_KEY);
-  return stored[STORAGE_KEY] || null;
+async function getJob(platform) {
+  const key = JOB_KEY_PREFIX + platform;
+  const stored = await browser.storage.local.get(key);
+  return stored[key]?.platform === platform ? stored[key] : null;
 }
 
 async function saveJob(job) {
-  await browser.storage.local.set({ [STORAGE_KEY]: job });
+  await browser.storage.local.set({ [JOB_KEY_PREFIX + job.platform]: job });
 }
 
 async function getAllBlockEntries() {
@@ -239,25 +244,25 @@ async function updateBadge() {
   browser.action.setBadgeText({ text: "" });
 }
 
-async function clearJobAlarm() {
+async function clearJobAlarm(platform) {
+  const state = queueStates.get(platform);
+  if (state.timer !== null) clearTimeout(state.timer);
+  state.timer = null;
   try {
-    await browser.alarms.clear(ALARM_NAME);
+    await browser.alarms.clear(ALARM_NAME + ":" + platform);
   } catch {}
-  if (wakeTimer) {
-    clearTimeout(wakeTimer);
-    wakeTimer = null;
-  }
 }
 
-async function scheduleNext(delayMs) {
+async function scheduleNext(platform, delayMs) {
   const wait = Math.max(250, Math.round(delayMs || 250));
-  await clearJobAlarm();
+  const state = queueStates.get(platform);
+  await clearJobAlarm(platform);
   try {
-    await browser.alarms.create(ALARM_NAME, { when: Date.now() + wait });
+    await browser.alarms.create(ALARM_NAME + ":" + platform, { when: Date.now() + wait });
   } catch {}
-  wakeTimer = setTimeout(() => {
-    wakeTimer = null;
-    processQueue().catch(() => {});
+  state.timer = setTimeout(() => {
+    state.timer = null;
+    processQueue(platform).catch(() => {});
   }, wait);
 }
 
@@ -313,6 +318,13 @@ async function applyResult(job, username, outcome) {
 
 // Session storage survives non-persistent background-script restarts, but
 // cannot silently authenticate a persisted job after browser/extension restart.
+function ensureJobSession() {
+  if (!sessionCreation) {
+    sessionCreation = currentJobSession(true).finally(() => { sessionCreation = undefined; });
+  }
+  return sessionCreation;
+}
+
 async function currentJobSession(create = false) {
   try {
     const stored = await browser.storage.session.get(JOB_SESSION_KEY);
@@ -341,15 +353,21 @@ async function processOne(job, username) {
   return { type: "error", message: "Unbekannte Plattform: " + String(job.platform || "") };
 }
 
-async function processQueue() {
-  if (loopRunning) return;
-  loopRunning = true;
+function rateLimitDeadline(outcome) {
+  const wait = Number(outcome.retryAfterMs);
+  return Date.now() + (Number.isFinite(wait) && wait > 0 ? Math.max(250, wait) : 45000);
+}
+
+async function processQueue(platform) {
+  const state = queueStates.get(platform);
+  if (!state || state.running) return;
+  state.running = true;
 
   try {
-    const claimed = await serializeJob(async () => {
-      const job = await getJob();
+    const claimed = await serializeJob(platform, async () => {
+      const job = await getJob(platform);
       if (!job || job.status !== "running") {
-        await clearJobAlarm();
+        await clearJobAlarm(platform);
         return null;
       }
       const sessionId = await currentJobSession();
@@ -360,12 +378,16 @@ async function processQueue() {
         job.processingStartedAt = null;
         job.updatedAt = Date.now();
         await saveJob(job);
-        await clearJobAlarm();
+        await clearJobAlarm(platform);
+        return null;
+      }
+      if (job.retryNotBefore > Date.now()) {
+        await scheduleNext(platform, job.retryNotBefore - Date.now());
         return null;
       }
       if (job.processingUsername && job.processingStartedAt &&
           Date.now() - job.processingStartedAt < LOCK_TTL_MS) {
-        await scheduleNext(LOCK_TTL_MS - (Date.now() - job.processingStartedAt));
+        await scheduleNext(platform, LOCK_TTL_MS - (Date.now() - job.processingStartedAt));
         return null;
       }
       const username = job.queue[0];
@@ -375,7 +397,7 @@ async function processQueue() {
         job.lastMessage = job.lastMessage || "Fertig.";
         job.updatedAt = Date.now();
         await saveJob(job);
-        await clearJobAlarm();
+        await clearJobAlarm(platform);
         return null;
       }
       job.id ||= crypto.randomUUID();
@@ -400,12 +422,17 @@ async function processQueue() {
       };
     }
 
-    await serializeJob(async () => {
-      const current = await getJob();
+    await serializeJob(platform, async () => {
+      const current = await getJob(platform);
+      const rateLimited = outcome.type === "rateLimited" || outcome.type === "rate_limited";
+      if (current?.id === job.id && rateLimited && current.status === "stopped") {
+        current.retryNotBefore = Math.max(current.retryNotBefore || 0, rateLimitDeadline(outcome));
+        await saveJob(current);
+      }
       if (!current || current.id !== job.id || current.status !== "running" ||
           current.processingUsername !== username) {
         // An already dispatched request cannot be undone. Never commit its stale job state.
-        if (current?.status === "running") await scheduleNext(250);
+        if (current?.status === "running") await scheduleNext(platform, Math.max(250, (current.retryNotBefore ?? 0) - Date.now()));
         return;
       }
       // Instagram holds the whole account on feedback_required. The session API is dead
@@ -425,7 +452,7 @@ async function processQueue() {
         job.processingStartedAt = null;
         job.updatedAt = Date.now();
         await saveJob(job);
-        await scheduleNext(MANUAL_SWITCH_DELAY_MS);
+        await scheduleNext(platform, MANUAL_SWITCH_DELAY_MS);
         return;
       }
 
@@ -436,23 +463,24 @@ async function processQueue() {
         job.processingStartedAt = null;
         job.updatedAt = Date.now();
         await saveJob(job);
-        await clearJobAlarm();
+        await clearJobAlarm(platform);
         return;
       }
 
-      if (outcome.type === "rateLimited" || outcome.type === "rate_limited") {
+      if (rateLimited) {
         job.lastMessage = outcome.message;
         job.processingUsername = null;
         job.processingStartedAt = null;
         job.updatedAt = Date.now();
+        job.retryNotBefore = rateLimitDeadline(outcome);
         await saveJob(job);
-        await scheduleNext(outcome.retryAfterMs || 45000);
+        await scheduleNext(platform, job.retryNotBefore - Date.now());
         return;
       }
 
       const updated = await applyResult(job, username, outcome);
       if (updated.status !== "running") {
-        await clearJobAlarm();
+        await clearJobAlarm(platform);
         return;
       }
 
@@ -463,38 +491,33 @@ async function processQueue() {
       }
       const extra =
         outcome.type === "error" ? timing.afterError : timing.afterSuccess;
-      await scheduleNext(baseDelay + extra);
+      await scheduleNext(platform, baseDelay + extra);
     });
   } finally {
-    loopRunning = false;
+    state.running = false;
   }
 }
 
-async function stopRunningJobForHandoff() {
-  const existing = await getJob();
-  if (!existing || existing.status !== "running") return;
-  existing.status = "stopped";
-  existing.lastMessage = "Neuer Job gestartet.";
-  existing.updatedAt = Date.now();
-  await saveJob(existing);
-  await clearJobAlarm();
+function startJob(platform, usernames, delayMs, initiatingTabId, existingOnly = false) {
+  return serializeJob(platform, () => startJobLocked(platform, usernames, delayMs, initiatingTabId, existingOnly));
 }
-
-function startJob(platform, usernames, delayMs, initiatingTabId) {
-  return serializeJob(() => startJobLocked(platform, usernames, delayMs, initiatingTabId));
-}
-async function startJobLocked(platform, usernames, delayMs, initiatingTabId) {
+async function startJobLocked(platform, usernames, delayMs, initiatingTabId, existingOnly = false) {
   if (!Object.hasOwn(CONTENT_SCRIPT_FILES, platform)) throw new Error("Unbekannte Plattform.");
   if (!Array.isArray(usernames) || !usernames.length ||
       usernames.some(name => typeof name !== "string" || !name.trim() || name.length > 256)) {
     throw new Error("Blockliste ist leer oder ungültig.");
   }
   if (!Number.isFinite(delayMs) || delayMs < 500 || delayMs > 10000) throw new Error("Ungültige Wartezeit.");
-  const sessionId = await currentJobSession(true);
+  const existing = await getJob(platform);
+  if (existing?.status === "running" || queueStates.get(platform).running) {
+    throw new Error("Auf dieser Plattform läuft bereits ein Job.");
+  }
+  const sessionId = await ensureJobSession();
   if (!sessionId) throw new Error("Firefox-Sitzung kann nicht sicher gebunden werden.");
-  const context = await SocialMediaBlockApi.prepareJobContext(platform, initiatingTabId);
-
-  await stopRunningJobForHandoff();
+  const context = await SocialMediaBlockApi.prepareJobContext(platform, initiatingTabId, Boolean(existingOnly));
+  if (existingOnly && (context.windowId !== existingOnly.windowId || context.cookieStoreId !== existingOnly.cookieStoreId)) {
+    throw new Error("Fenster oder Container hat sich beim Start geändert.");
+  }
 
   const job = {
     id: crypto.randomUUID(),
@@ -504,7 +527,8 @@ async function startJobLocked(platform, usernames, delayMs, initiatingTabId) {
     mode: "api",
     modeSwitchedAt: null,
     delayMs,
-    queue: usernames.slice(),
+    queue: [...new Set(usernames)],
+    retryNotBefore: existing?.retryNotBefore ?? 0,
     stats: { total: 0, blocked: 0, alreadyBlocked: 0, errors: 0, skipped: 0 },
     currentUsername: usernames[0],
     lastMessage: "Starte Hintergrund-Blockierung…",
@@ -515,23 +539,23 @@ async function startJobLocked(platform, usernames, delayMs, initiatingTabId) {
   };
   await captureJobAuthBaseline(job);
   await saveJob(job);
-  await scheduleNext(250);
+  await scheduleNext(platform, 250);
   return job;
 }
 
-function stopJob() {
-  return serializeJob(stopJobLocked);
+function stopJob(platform) {
+  return serializeJob(platform, () => stopJobLocked(platform));
 }
-async function stopJobLocked() {
-  const job = await getJob();
-  if (!job) return;
+async function stopJobLocked(platform) {
+  const job = await getJob(platform);
+  if (job?.status !== "running") return;
   job.status = "stopped";
   job.lastMessage = "Vom Nutzer gestoppt.";
   job.processingUsername = null;
   job.processingStartedAt = null;
   job.updatedAt = Date.now();
   await saveJob(job);
-  await clearJobAlarm();
+  await clearJobAlarm(platform);
 }
 
 async function repairContentScripts(platform) {
@@ -738,6 +762,32 @@ function handleBookmarks(message) {
   return operation;
 }
 
+async function startQueuedPlatforms(delayMs, anchorId) {
+  if (!Number.isInteger(anchorId)) throw new Error("Kein aktiver Start-Tab verfügbar.");
+  const anchor = await browser.tabs.get(anchorId);
+  if (!Number.isInteger(anchor?.windowId) || !anchor.cookieStoreId) {
+    throw new Error("Firefox-Container des Start-Tabs unbekannt.");
+  }
+  const tabs = await browser.tabs.query({ windowId: anchor.windowId });
+  const queued = await getAllBlockEntries();
+  return Promise.all(PLATFORM_KEYS.filter(platform => queued.some(entry => entry.platform === platform)).map(async platform => {
+    const users = queued.filter(entry => entry.platform === platform).map(entry => entry.username);
+    try {
+      if ((await getJob(platform))?.status === "running") return { platform, status: "running" };
+      if (!(await browser.permissions.contains({ origins: CONTENT_SCRIPT_TABS[platform] }))) {
+        throw new Error("Plattformzugriff fehlt.");
+      }
+      const target = tabs.find(tab => !tab.discarded && tab.windowId === anchor.windowId &&
+        tab.cookieStoreId === anchor.cookieStoreId && SocialMediaPlatforms.forUrl(tab.url) === platform);
+      if (!Number.isInteger(target?.id)) throw new Error("Kein passender Tab in diesem Fenster und Container.");
+      await startJob(platform, users, delayMs, target.id, { windowId: anchor.windowId, cookieStoreId: anchor.cookieStoreId });
+      return { platform, status: "started" };
+    } catch (error) {
+      return { platform, status: "skipped", reason: error.message || "Start fehlgeschlagen." };
+    }
+  }));
+}
+
 browser.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "post-bookmarks") {
     if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
@@ -789,8 +839,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message.type === "retry-job-account") {
     if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
-    return serializeJob(async () => {
-      const job = await getJob();
+    return serializeJob(message.platform, async () => {
+      const job = await getJob(message.platform);
       if (job?.status === "running") throw new Error("Ein Job läuft bereits.");
       if (job?.platform !== message.platform || !job.results?.some(row => row.type === "error" && row.username === message.username)) {
         throw new Error("Kein fehlgeschlagener Eintrag für diesen Account.");
@@ -802,10 +852,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
       return startJobLocked(message.platform,[message.username],message.delayMs,message.initiatingTabId);
     });
   }
-  if (message.type === "start-job") {
+  if (["start-job", "start-all-jobs", "stop-job"].includes(message.type)) {
+    if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
+    if (message.type === "start-all-jobs") return startQueuedPlatforms(message.delayMs, message.initiatingTabId);
+    if (message.type === "stop-job") return stopJob(message.platform);
     return startJob(message.platform, message.usernames, message.delayMs, message.initiatingTabId);
   }
-  if (message.type === "stop-job") return stopJob();
   if (message.type === "badge-update") {
     updateBadge().catch(() => {});
   }
@@ -850,7 +902,7 @@ async function captureJobAuthBaseline(job) {
         digests[authCookieIdentity(cookie)] = await authCookieDigest(salt,cookie.value);
       }
     }
-    await browser.storage.session.set({[JOB_AUTH_BASELINE_KEY]:{jobId:job.id,capturedAt:Date.now(),salt,digests}});
+    await browser.storage.session.set({[JOB_AUTH_BASELINE_KEY + ":" + job.platform]:{jobId:job.id,capturedAt:Date.now(),salt,digests}});
   } catch {
   }
 }
@@ -858,8 +910,9 @@ async function captureJobAuthBaseline(job) {
 async function isConfirmedAuthRefresh(job, key, replacement, receivedAt) {
   if (typeof replacement !== "string" || !replacement) return false;
   try {
-    const stored = await browser.storage.session.get(JOB_AUTH_BASELINE_KEY);
-    const baseline = stored[JOB_AUTH_BASELINE_KEY];
+    const baselineKey = JOB_AUTH_BASELINE_KEY + ":" + job.platform;
+    const stored = await browser.storage.session.get(baselineKey);
+    const baseline = stored[baselineKey];
     return baseline?.jobId === job.id && baseline.capturedAt < receivedAt && Boolean(baseline.digests[key]) &&
       baseline.digests[key] === await authCookieDigest(baseline.salt,replacement);
   } catch {
@@ -903,9 +956,9 @@ function onJobAuthCookieChanged(change) {
     typeof cookie.value === "string" && cookie.value.length > 0 &&
     typeof cookie.path === "string"
     ? waitForAuthReplacement(key) : null;
-  return serializeJob(async () => {
-    const job = await getJob();
-    if (job?.status !== "running" || !platforms.includes(job.platform) ||
+  return Promise.all(platforms.map(platform => serializeJob(platform, async () => {
+    const job = await getJob(platform);
+    if (job?.status !== "running" ||
         job.executionContext?.cookieStoreId !== storeId) return;
     if (unchanged && await isConfirmedAuthRefresh(job,key,await unchanged,receivedAt)) return;
     job.status = "stopped";
@@ -914,26 +967,38 @@ function onJobAuthCookieChanged(change) {
     job.processingStartedAt = null;
     job.updatedAt = Date.now();
     await saveJob(job);
-    await clearJobAlarm();
-  });
+    await clearJobAlarm(platform);
+  })));
 }
 
 browser.cookies?.onChanged?.addListener(change => {
   Promise.resolve(onJobAuthCookieChanged(change)).catch(() => {});
 });
 
-browser.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name !== ALARM_NAME) return;
-  processQueue().catch(() => {});
+async function restoreQueues() {
+  const legacy = (await browser.storage.local.get("job")).job;
+  if (legacy && queueStates.has(legacy.platform)) {
+    await serializeJob(legacy.platform, async () => {
+      if (!(await getJob(legacy.platform))) {
+        await saveJob(legacy.status === "running" ? {
+          ...legacy, status: "stopped", processingUsername: null, processingStartedAt: null,
+          lastMessage: "Blockierung nach Update bitte erneut starten."
+        } : legacy);
+      }
+      await browser.storage.local.set({ job: null });
+    });
+  }
+  await browser.alarms.clear(ALARM_NAME).catch(() => {});
+  await Promise.all(PLATFORM_KEYS.map(platform => processQueue(platform)));
+}
+
+browser.alarms.onAlarm.addListener(alarm => {
+  if (!alarm.name.startsWith(ALARM_NAME + ":")) return;
+  processQueue(alarm.name.slice(ALARM_NAME.length + 1)).catch(() => {});
 });
 
-browser.runtime.onStartup.addListener(() => {
-  processQueue().catch(() => {});
-});
-
-browser.runtime.onInstalled.addListener(() => {
-  processQueue().catch(() => {});
-});
+browser.runtime.onStartup.addListener(() => { restoreQueues().catch(() => {}); });
+browser.runtime.onInstalled.addListener(() => { restoreQueues().catch(() => {}); });
 
 browser.storage.onChanged.addListener((changes, area) => {
   if ((area === "sync" && (changes.enabled || changes.delaySeconds)) ||
@@ -945,4 +1010,4 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 
 updateBadge().catch(() => {});
-processQueue().catch(() => {});
+restoreQueues().catch(() => {});

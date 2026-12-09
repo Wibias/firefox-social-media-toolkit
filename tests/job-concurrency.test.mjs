@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 const source = await readFile(new URL('../background.js',import.meta.url),'utf8');
+const platforms = await readFile(new URL('../lib/platform-detect.js',import.meta.url),'utf8');
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};}
 async function setup(){
@@ -18,23 +19,93 @@ async function setup(){
   };
   const api=platform=>(username,context)=>{const wait=deferred();requests.push({platform,username,context,...wait});return wait.promise;};
   const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,TextEncoder,setTimeout:(fn, delay) => delay === 200 ? setTimeout(fn, delay) : 1,clearTimeout,SocialMediaBlockApi:{prepareJobContext:async(platform,initiatingTabId)=>{if(!Number.isInteger(initiatingTabId))throw new Error('No start tab');return {tabId:initiatingTabId,cookieStoreId:'firefox-container-1',windowId:1};},blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
-  vm.runInContext(source,ctx);await tick();await tick();await tick();
+  vm.runInContext(platforms,ctx);vm.runInContext(source,ctx);await tick();await tick();await tick();
   const run=expr=>vm.runInContext(expr,ctx);
   const waitFor=async n=>{for(let i=0;i<100&&requests.length<n;i++)await tick();assert.equal(requests.length,n);};
   return {state,session,requests,alarms,run,waitFor,cookieQueries,receive:(message,sender)=>listeners[0](message,sender)};
 }
 test('stop while API call pending never resurrects job or removes queued username',async()=>{
   const e=await setup();await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000,7)');
-  const running=e.run('processQueue()');await e.waitFor(1);await e.run('stopJob()');
-  const stopped=structuredClone(e.state.job);e.requests[0].resolve({type:'blocked',message:'late'});await running;
-  assert.deepEqual(e.state.job,stopped);assert.equal(e.state.job.status,'stopped');assert.equal(e.state.blockList.length,1);
+  const running=e.run('processQueue("x")');await e.waitFor(1);await e.run('stopJob("x")');
+  const stopped=structuredClone(e.state["smb-job:x"]);e.requests[0].resolve({type:'blocked',message:'late'});await running;
+  assert.deepEqual(e.state["smb-job:x"],stopped);assert.equal(e.state['smb-job:x'].status,'stopped');assert.equal(e.state.blockList.length,1);
 });
-test('new job replaces old job while old API call pending',async()=>{
-  const e=await setup();await e.run('startJob("instagram",["alpha"],1000,8)');const running=e.run('processQueue()');await e.waitFor(1);
-  await e.run('startJob("twitch",["beta"],1000,9)');const nextId=e.state.job.id;e.requests[0].resolve({type:'feedbackRequired',message:'late'});await running;
-  assert.equal(e.state.job.id,nextId);assert.equal(e.state.job.platform,'twitch');assert.equal(e.state.job.mode,'api');assert.equal(e.state.job.stats.total,0);
-  const next=e.run('processQueue()');await e.waitFor(2);assert.equal(e.requests[1].username,'beta');e.requests[1].resolve({type:'blocked',message:'success'});await next;assert.equal(e.state.job.status,'done');
+test("different platforms dispatch independently, while a second job on the same platform is rejected", async () => {
+  const e=await setup();
+  await Promise.all([e.run('startJob("instagram",["alpha"],1000,8)'),e.run('startJob("twitch",["beta"],1000,9)')]);
+  const first=e.run('processQueue("instagram")');
+  const second=e.run('processQueue("twitch")');
+  await e.waitFor(2);
+  assert.deepEqual(e.requests.map(row => row.platform).sort(), ["instagram","twitch"]);
+  await assert.rejects(e.run('startJob("instagram",["new"],1000,8)'),/bereits/);
+  await e.run('stopJob("instagram")');
+  const instagram=e.requests.find(row => row.platform==="instagram");
+  const twitch=e.requests.find(row => row.platform==="twitch");
+  instagram.resolve({type:"blocked",message:"late"});
+  twitch.resolve({type:"blocked",message:"ok"});
+  await Promise.all([first,second]);
+  assert.equal(e.state["smb-job:instagram"].status,"stopped");
+  assert.deepEqual(e.state["smb-job:instagram"].queue,["alpha"]);
+  assert.equal(e.state["smb-job:twitch"].status,"done");
 });
+
+test("rate limit and account changes hold only the affected platform", async () => {
+  const e=await setup();
+  await e.run('startJob("x",["alpha","another"],1000,7)');
+  await e.run('startJob("twitch",["beta","gamma"],1000,9)');
+  const first=e.run('processQueue("x")');
+  const second=e.run('processQueue("twitch")');
+  await e.waitFor(2);
+  e.requests.find(row=>row.platform==="x").resolve({type:"rateLimited",message:"wait",retryAfterMs:60000});
+  e.requests.find(row=>row.platform==="twitch").resolve({type:"blocked",message:"ok"});
+  await Promise.all([first,second]);
+  assert.ok(e.state["smb-job:x"].retryNotBefore > Date.now());
+  const noRepeat=e.run('processQueue("x")');
+  const next=e.run('processQueue("twitch")');
+  await e.waitFor(3);
+  assert.equal(e.requests[2].username,"gamma");
+  await noRepeat;
+  await e.run('onJobAuthCookieChanged({cookie:{name:"auth_token",domain:".x.com",storeId:"firefox-container-1"}})');
+  assert.equal(e.state["smb-job:x"].status,"stopped");
+  assert.equal(e.state["smb-job:twitch"].status,"running");
+  await e.run('startJob("x",["alpha"],1000,7)');
+  await e.run('processQueue("x")');
+  assert.equal(e.requests.length,3,"a restart must not clear the rate limit");
+  e.requests[2].resolve({type:"blocked",message:"ok"});
+  await next;
+});
+
+test("batch start uses only allowed platforms in the current window and container", async () => {
+  const e=await setup();
+  const tabs=[
+    {id:2,windowId:1,cookieStoreId:"firefox-container-1",url:"https://x.com/"},
+    {id:3,windowId:1,cookieStoreId:"firefox-container-1",url:"https://twitch.tv/"},
+    {id:4,windowId:1,cookieStoreId:"firefox-container-2",url:"https://tiktok.com/"},
+    {id:5,windowId:2,cookieStoreId:"firefox-container-1",url:"https://instagram.com/"},
+  ];
+  e.run('browser.tabs = {get:async () => ({windowId:1,cookieStoreId:"firefox-container-1"}),query:async () => '+JSON.stringify(tabs)+'}; browser.permissions={contains:async ({origins})=>!origins.some(origin=>origin.includes("twitch.tv"))};');
+  for(const platform of ["x","tiktok","twitch","instagram"]) {
+    await e.run('mutateBlockList('+JSON.stringify(platform)+',"fixture","add")');
+  }
+  const results=await e.run("startQueuedPlatforms(1000,2)");
+  assert.equal(results.find(row=>row.platform==="x").status,"started");
+  assert.equal(results.filter(row=>row.status==="skipped").length,3);
+  assert.equal(e.state["smb-job:x"].executionContext.tabId,2);
+  assert.equal(e.state["smb-job:twitch"],undefined);
+  assert.equal(e.state["smb-job:tiktok"],undefined);
+  assert.equal(e.state["smb-job:instagram"],undefined);
+});
+
+test("legacy running queue is kept but never dispatched on upgrade", async () => {
+  const e=await setup();
+  e.state.job={platform:"x",status:"running",queue:["pending"]};
+  await e.run("restoreQueues()");
+  assert.equal(e.requests.length,0);
+  assert.equal(e.state.job,null);
+  assert.equal(e.state["smb-job:x"].status,"stopped");
+  assert.deepEqual(e.state["smb-job:x"].queue,["pending"]);
+});
+
 test('concurrent add/remove/clear preserve other platforms and reject invalid input',async()=>{
   const e=await setup();await Promise.all(Array.from({length:50},(_,i)=>e.run(`mutateBlockList("instagram","u${i}","add")`)));
   assert.equal(e.state.blockList.length,50);
@@ -43,8 +114,8 @@ test('concurrent add/remove/clear preserve other platforms and reject invalid in
   await assert.rejects(e.run('mutateBlockList("__proto__","u","add")'),/Invalid/);
 });
 test('persisted active lock re-arms a wakeup instead of stalling forever',async()=>{
- const e=await setup();await e.run('startJob("x",["alpha"],1000,7)');e.state.job.processingUsername='alpha';e.state.job.processingStartedAt=Date.now();
- const count=e.alarms.length;await e.run('processQueue()');assert.equal(e.requests.length,0);assert.equal(e.alarms.length,count+1);assert.ok(e.alarms.at(-1)>Date.now()+100000);
+ const e=await setup();await e.run('startJob("x",["alpha"],1000,7)');e.state['smb-job:x'].processingUsername='alpha';e.state['smb-job:x'].processingStartedAt=Date.now();
+ const count=e.alarms.length;await e.run('processQueue("x")');assert.equal(e.requests.length,0);assert.equal(e.alarms.length,count+1);assert.ok(e.alarms.at(-1)>Date.now()+100000);
 });
 
 test("TikTok CSRF lookup rejects other origins, frames and unknown cookie stores",async()=>{
@@ -75,51 +146,51 @@ test("TikTok CSRF lookup rejects other origins, frames and unknown cookie stores
 test("queued job persists its execution context across items",async()=>{
   const e=await setup();
   await e.run('startJob("x",["alpha","beta"],1000,7)');
-  const binding=structuredClone(e.state.job.executionContext);
+  const binding=structuredClone(e.state['smb-job:x'].executionContext);
   assert.equal(binding.tabId,7);
   assert.equal(binding.cookieStoreId,"firefox-container-1");
-  const first=e.run("processQueue()");await e.waitFor(1);
+  const first=e.run('processQueue("x")');await e.waitFor(1);
   assert.deepEqual(e.requests[0].context,binding);
   e.requests[0].resolve({type:"blocked",message:"ok"});await first;
-  const second=e.run("processQueue()");await e.waitFor(2);
+  const second=e.run('processQueue("x")');await e.waitFor(2);
   assert.deepEqual(e.requests[1].context,binding);
   e.requests[1].resolve({type:"blocked",message:"ok"});await second;
-  assert.equal(e.state.job.status,"done");
+  assert.equal(e.state['smb-job:x'].status,"done");
 });
 
 test("browser-session loss stops a job without dispatching or dropping its queue",async()=>{
   const e=await setup();
   await e.run('startJob("x",["alpha"],1000,7)');
   for(const key of Object.keys(e.session))delete e.session[key];
-  await e.run("processQueue()");
+  await e.run('processQueue("x")');
   assert.equal(e.requests.length,0);
-  assert.equal(e.state.job.status,"stopped");
-  assert.deepEqual(e.state.job.queue,["alpha"]);
+  assert.equal(e.state['smb-job:x'].status,"stopped");
+  assert.deepEqual(e.state['smb-job:x'].queue,["alpha"]);
 });
 
 test("legacy unbound jobs stop instead of selecting another account",async()=>{
   const e=await setup();
   await e.run('startJob("x",["alpha"],1000,7)');
-  delete e.state.job.executionContext;
-  await e.run("processQueue()");
+  delete e.state['smb-job:x'].executionContext;
+  await e.run('processQueue("x")');
   assert.equal(e.requests.length,0);
-  assert.equal(e.state.job.status,"stopped");
-  assert.deepEqual(e.state.job.queue,["alpha"]);
+  assert.equal(e.state['smb-job:x'].status,"stopped");
+  assert.deepEqual(e.state['smb-job:x'].queue,["alpha"]);
 });
 
 test("relevant login-cookie change stops a job without losing pending work",async()=>{
   const e=await setup();
   await e.run('mutateBlockList("x","alpha","add")');
   await e.run('startJob("x",["alpha","beta"],1000,7)');
-  const running=e.run("processQueue()");
+  const running=e.run('processQueue("x")');
   await e.waitFor(1);
   await e.run('onJobAuthCookieChanged({cookie:{name:"auth_token",domain:".x.com",storeId:"firefox-container-1",value:"test-secret-not-to-be-persisted"},removed:true,cause:"overwrite"})');
-  assert.equal(e.state.job.status,"stopped");
-  assert.deepEqual(e.state.job.queue,["alpha","beta"]);
+  assert.equal(e.state['smb-job:x'].status,"stopped");
+  assert.deepEqual(e.state['smb-job:x'].queue,["alpha","beta"]);
   assert.ok(!JSON.stringify(e.state).includes("test-secret-not-to-be-persisted"));
   e.requests[0].resolve({type:"blocked",message:"late"});
   await running;
-  assert.equal(e.state.job.status,"stopped");
+  assert.equal(e.state['smb-job:x'].status,"stopped");
   assert.equal(e.state.blockList.length,1);
 });
 
@@ -134,10 +205,10 @@ test("unrelated cookies, hosts and stores do not stop the job",async()=>{
     {name:"auth-token",domain:".twitch.tv",storeId:"firefox-container-1"},
   ]) {
     await e.run("onJobAuthCookieChanged("+JSON.stringify({cookie})+")");
-    assert.equal(e.state.job.status,"running");
+    assert.equal(e.state['smb-job:x'].status,"running");
   }
   await e.run('onJobAuthCookieChanged({cookie:{name:"twid",domain:".twitter.com",storeId:"firefox-container-1"}})');
-  assert.equal(e.state.job.status,"stopped");
+  assert.equal(e.state['smb-job:x'].status,"stopped");
 });
 
 for (const [label, replacement, expected] of [
@@ -155,19 +226,19 @@ for (const [label, replacement, expected] of [
     const overwriteCookie = replacement?.value === "new-login" ? {...cookie,value:replacement.value} : cookie;
     await new Promise(resolve => setTimeout(resolve, 5));
     const overwritten = notify({cookie:overwriteCookie,removed:true,cause:"overwrite"});
-    const next = e.run("processQueue()");
+    const next = e.run('processQueue("x")');
     if (replacement) await notify({cookie:{...cookie,...replacement},removed:false,cause:"explicit"});
     await overwritten;
     if (expected === "running") {
       await e.waitFor(1);
       e.requests[0].resolve({type:"blocked",message:"ok"});
       await next;
-      assert.equal(e.state.job.status,"done");
+      assert.equal(e.state['smb-job:x'].status,"done");
     } else {
       await next;
       assert.equal(e.requests.length,0);
-      assert.equal(e.state.job.status,"stopped");
-      assert.deepEqual(e.state.job.queue,["alpha"]);
+      assert.equal(e.state['smb-job:x'].status,"stopped");
+      assert.deepEqual(e.state['smb-job:x'].queue,["alpha"]);
     }
     assert.ok(!JSON.stringify([e.state,e.session]).includes('"original"'));
     assert.ok(!JSON.stringify([e.state,e.session]).includes('"new-login"'));

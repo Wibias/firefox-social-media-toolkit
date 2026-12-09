@@ -650,3 +650,7 @@ body:not(.job-running) #panel-blocker:has(#block-list:empty) #start-btn{backgrou
 .timing .setting{border:0;padding:5px 0;margin:2px 0}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #block-results li,#bookmark-list li{margin:4px 0;overflow-wrap:anywhere}
+
+#start-all-btn { margin-top: 6px; }
+#batch-status:empty, #batch-results:empty { display: none; }
+#batch-results { padding-inline-start: 18px; overflow-wrap: anywhere; }

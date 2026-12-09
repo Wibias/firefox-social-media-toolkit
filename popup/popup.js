@@ -1,6 +1,6 @@
 "use strict";
 
-const STORAGE_KEY = "job";
+const JOB_KEY_PREFIX = "smb-job:";
 const BLOCK_LIST_KEY = "blockList";
 const FAST_MODE_KEY = "blockerFastMode";
 const POPUP_PLATFORM_KEY = "popupLastPlatform";
@@ -66,6 +66,10 @@ const blockerDelayEl = document.getElementById("blocker-delay");
 const blockerDelayValueEl = document.getElementById("blocker-delay-value");
 const startBtn = document.getElementById("start-btn");
 const stopBtn = document.getElementById("stop-btn");
+const startAllBtn = document.getElementById("start-all-btn");
+const batchStatus = document.getElementById("batch-status");
+const batchResults = document.getElementById("batch-results");
+const platformJobs = document.getElementById("platform-jobs");
 const blockerDot = document.getElementById("blocker-dot");
 const blockerStatus = document.getElementById("blocker-status");
 const blockerModeEl = document.getElementById("blocker-mode");
@@ -223,10 +227,17 @@ async function refreshBlockList() {
   renderBlockList(await getPlatformBlockList());
 }
 
+let jobRead = 0;
 async function refreshBlockerJob() {
-  const stored = await browser.storage.local.get(STORAGE_KEY);
-  const job = stored[STORAGE_KEY] || null;
-  renderJob(job && job.platform === activePlatform ? job : null);
+  const readId = ++jobRead;
+  const keys = Object.keys(PLATFORM_LABELS);
+  const stored = await browser.storage.local.get(keys.map(platform => JOB_KEY_PREFIX + platform));
+  if (readId !== jobRead) return;
+  const job = stored[JOB_KEY_PREFIX + activePlatform];
+  renderJob(job?.platform === activePlatform ? job : null);
+  const running = keys.filter(platform => stored[JOB_KEY_PREFIX + platform]?.status === "running");
+  platformJobs.hidden = running.length === 0;
+  platformJobs.textContent = running.length ? "Aktiv: " + running.map(platform => PLATFORM_LABELS[platform]).join(", ") : "";
 }
 
 function updateLikerStatus(enabled) {
@@ -445,8 +456,35 @@ async function startModerationFromPopup(retryUsername = null) {
 startBtn.addEventListener("click", startModerationFromPopup);
 
 stopBtn.addEventListener("click", async () => {
-  await browser.runtime.sendMessage({ type: "stop-job" });
+  await browser.runtime.sendMessage({ type: "stop-job", platform: activePlatform });
   await refreshBlockerJob();
+});
+
+startAllBtn.addEventListener("click", async () => {
+  startAllBtn.disabled = true;
+  batchStatus.textContent = "";
+  batchResults.replaceChildren();
+  try {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    const results = await browser.runtime.sendMessage({
+      type: "start-all-jobs",
+      initiatingTabId: tab?.id,
+      delayMs: Math.round(parseFloat(blockerDelayEl.value) * 1000)
+    });
+    batchStatus.textContent = results.length ? "Start je Plattform:" : "Alle Blocklisten sind leer.";
+    for (const result of results) {
+      const row = document.createElement("li");
+      const status = result.status === "started" ? "gestartet" :
+        result.status === "running" ? "läuft bereits" : result.reason;
+      row.textContent = PLATFORM_LABELS[result.platform] + ": " + status;
+      batchResults.append(row);
+    }
+    await refreshBlockerJob();
+  } catch (error) {
+    batchStatus.textContent = error.message || "Start fehlgeschlagen.";
+  } finally {
+    startAllBtn.disabled = false;
+  }
 });
 
 enabledEl.addEventListener("change", async () => {
@@ -469,9 +507,8 @@ delayEl.addEventListener("change", async () => {
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes[BLOCK_LIST_KEY]) refreshBlockList();
-  if (changes[STORAGE_KEY]) {
-    const job = changes[STORAGE_KEY].newValue || null;
-    renderJob(job && job.platform === activePlatform ? job : null);
+  if (Object.keys(changes).some(key => key.startsWith(JOB_KEY_PREFIX))) {
+    void refreshBlockerJob();
   }
 });
 

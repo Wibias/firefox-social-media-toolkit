@@ -517,7 +517,7 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
   const tabState = { url: "https://www.instagram.com/" };
   const { browser, events } = instagramTabBrowser(tabState);
   const store = {};
-  store.job = {
+  store["smb-job:instagram"] = {
     platform: "instagram",
     executionContext: { tabId: 5, cookieStoreId: "firefox-default", windowId: 1, sessionId: "test-session" },
     status: "running",
@@ -571,14 +571,14 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
 
   await flush();
   assert.equal(events.api.length, 1, "first attempt must use the session API");
-  assert.equal(store.job.status, "running", "job must not stop on feedback_required");
-  assert.equal(store.job.mode, "manual", "job must switch to the manual path");
-  assert.match(store.job.lastMessage, /manuellen Modus/i);
+  assert.equal(store["smb-job:instagram"].status, "running", "job must not stop on feedback_required");
+  assert.equal(store["smb-job:instagram"].mode, "manual", "job must switch to the manual path");
+  assert.match(store["smb-job:instagram"].lastMessage, /manuellen Modus/i);
 
   await advance(clock, 600);
   assert.equal(events.manual.length, 1, "alpha must be retried through the profile menu");
   assert.equal(events.manual[0].message.username, "alpha");
-  assert.equal(store.job.stats.blocked, 1);
+  assert.equal(store["smb-job:instagram"].stats.blocked, 1);
   assert.equal(tabState.url, "https://www.instagram.com/", "the browsing tab must not be navigated");
 
   // Fast mode + the 0.75s manual floor: the next profile starts ~1.25s later.
@@ -587,9 +587,9 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
   await advance(clock, 650);
   assert.equal(events.manual.length, 2, "the rest of the queue must run manually");
   assert.equal(events.manual[1].message.username, "beta");
-  assert.equal(store.job.status, "done", store.job.lastMessage);
-  assert.equal(store.job.stats.blocked, 2);
-  assert.equal(store.job.stats.errors, 0);
+  assert.equal(store["smb-job:instagram"].status, "done", store["smb-job:instagram"].lastMessage);
+  assert.equal(store["smb-job:instagram"].stats.blocked, 2);
+  assert.equal(store["smb-job:instagram"].stats.errors, 0);
   assert.equal(events.api.length, 1, "the session API must not be used again after the switch");
 }
 
