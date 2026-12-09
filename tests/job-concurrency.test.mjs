@@ -9,14 +9,15 @@ function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {
 async function setup(){
   const state={blockList:[]}, session={}, requests=[], alarms=[], cookieQueries=[], listeners=[];
   const event=()=>({addListener(){}});
+  const authCookie={name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
   const browser={
     storage:{local:{async get(key){await tick();if(typeof key==='string')return {[key]:structuredClone(state[key])};return {...key,...structuredClone(state)};},async set(value){await tick();Object.assign(state,structuredClone(value));}},sync:{get:async d=>d},session:{async get(key){return {[key]:session[key]};},async set(value){Object.assign(session,value);}},onChanged:event()},
     alarms:{clear:async()=>true,create:async(name,info)=>{alarms.push(info.when);},onAlarm:event()},
     runtime:{onMessage:{addListener(fn){listeners.push(fn);}},onStartup:event(),onInstalled:event()},
-    cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
+    cookies:{async get(query){cookieQueries.push(query);return {value:'mock-csrf-token'};}, async getAll({domain}){return domain === 'x.com' ? [authCookie] : [];}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
   };
   const api=platform=>(username,context)=>{const wait=deferred();requests.push({platform,username,context,...wait});return wait.promise;};
-  const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,setTimeout:()=>1,clearTimeout(){},SocialMediaBlockApi:{prepareJobContext:async(platform,initiatingTabId)=>{if(!Number.isInteger(initiatingTabId))throw new Error('No start tab');return {tabId:initiatingTabId,cookieStoreId:'firefox-container-1',windowId:1};},blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
+  const ctx=vm.createContext({browser,crypto:webcrypto,console,URL,TextEncoder,setTimeout:(fn, delay) => delay === 200 ? setTimeout(fn, delay) : 1,clearTimeout,SocialMediaBlockApi:{prepareJobContext:async(platform,initiatingTabId)=>{if(!Number.isInteger(initiatingTabId))throw new Error('No start tab');return {tabId:initiatingTabId,cookieStoreId:'firefox-container-1',windowId:1};},blockInstagramUser:api('instagram'),blockInstagramUserManual:api('instagram-manual'),blockXUser:api('x'),blockTikTokUser:api('tiktok'),blockTwitchUser:api('twitch')}});
   vm.runInContext(source,ctx);await tick();await tick();await tick();
   const run=expr=>vm.runInContext(expr,ctx);
   const waitFor=async n=>{for(let i=0;i<100&&requests.length<n;i++)await tick();assert.equal(requests.length,n);};
@@ -137,4 +138,60 @@ test("unrelated cookies, hosts and stores do not stop the job",async()=>{
   }
   await e.run('onJobAuthCookieChanged({cookie:{name:"twid",domain:".twitter.com",storeId:"firefox-container-1"}})');
   assert.equal(e.state.job.status,"stopped");
+});
+
+for (const [label, replacement, expected] of [
+  ["same value", {value:"original", expirationDate:300}, "running"],
+  ["different value", {value:"new-login"}, "stopped"],
+  ["missing replacement", null, "stopped"],
+  ["different cookie path", {value:"original",path:"/other"}, "stopped"],
+  ["different partition", {value:"original",partitionKey:{topLevelSite:"https://other.example"}}, "stopped"],
+]) {
+  test("auth overwrite: " + label, async () => {
+    const e = await setup();
+    await e.run('startJob("x",["alpha"],1000,7)');
+    const cookie = {name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
+    const notify = change => e.run("onJobAuthCookieChanged(" + JSON.stringify(change) + ")");
+    const overwriteCookie = replacement?.value === "new-login" ? {...cookie,value:replacement.value} : cookie;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const overwritten = notify({cookie:overwriteCookie,removed:true,cause:"overwrite"});
+    const next = e.run("processQueue()");
+    if (replacement) await notify({cookie:{...cookie,...replacement},removed:false,cause:"explicit"});
+    await overwritten;
+    if (expected === "running") {
+      await e.waitFor(1);
+      e.requests[0].resolve({type:"blocked",message:"ok"});
+      await next;
+      assert.equal(e.state.job.status,"done");
+    } else {
+      await next;
+      assert.equal(e.requests.length,0);
+      assert.equal(e.state.job.status,"stopped");
+      assert.deepEqual(e.state.job.queue,["alpha"]);
+    }
+    assert.ok(!JSON.stringify([e.state,e.session]).includes('"original"'));
+    assert.ok(!JSON.stringify([e.state,e.session]).includes('"new-login"'));
+  });
+}
+
+test("bookmarks are opt-in and retain a normalized post link, not media", async () => {
+  const e = await setup();
+  const popup = {url:"moz-extension://toolkit/popup/popup.html"};
+  e.run('browser.runtime.getURL = path => "moz-extension://toolkit/" + path');
+  const ask = (operation,args={}) => e.receive({type:"post-bookmarks",operation,...args},popup);
+  const post = {url:"https://www.instagram.com/p/ABCdEf123/?token=do-not-retain",note:"Watch later"};
+  assert.equal((await ask("read")).enabled,false);
+  await assert.rejects(ask("save",post),/ausgeschaltet/);
+  assert.equal(e.state.postBookmarks,undefined);
+  await ask("enable",{enabled:true});
+  for (const url of ["blob:https://www.instagram.com/blob","https://cdn.example.test/private.jpg",
+    "https://www.instagram.com.evil.test/p/ABCdEf123/"]) {
+    await assert.rejects(ask("save",{url,note:"no"}),/Beitragslink/);
+  }
+  await ask("save",post);
+  assert.deepEqual(e.state.postBookmarks,[{url:"https://www.instagram.com/p/ABCdEf123/",note:"Watch later"}]);
+  await ask("enable",{enabled:false});
+  await assert.rejects(ask("save",post),/ausgeschaltet/);
+  await ask("remove",{url:e.state.postBookmarks[0].url});
+  assert.equal(e.state.postBookmarks.length,0);
 });

@@ -629,3 +629,24 @@ input[type="range"]:disabled { cursor: not-allowed; }
 .media-viewer-nav { display: block; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; text-align: center; font-weight: 650; }
 .media-viewer-nav:hover { background: var(--surface-muted); }
 .media-viewer-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+:root {color-scheme:dark;--bg:#181a1d;--surface:#23262b;--surface-muted:#30353d;--text:#f2f3f5;--muted:#b6bcc5;--line:#353a42;--line-strong:#535a64;--control:#23262b;--control-hover:#30353d;--danger:#ffaaa2;--success:#a1dbbf;--focus:#9ac8fc}
+body:is([data-platform]){--accent:#9ac8fc;--accent-soft:#262f3a;--accent-line:#8299b0;width:min(360px,100vw);font:13px/1.45 system-ui,sans-serif}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px}
+h1{font-size:15px}
+.media-viewer-nav{margin:0;padding:0;border:0;text-decoration:underline;text-underline-offset:2px;text-align:right;font-size:12px;font-weight:500;color:var(--focus)}
+.platform-switch,.tiktok-submenus{border-radius:0;background:none;border:0;padding:0;gap:4px}
+.platform-btn,.submenu-btn{min-height:32px;border-radius:5px}
+.platform-btn.active,.submenu-btn.active{background:#30353d;color:var(--text);border-color:transparent;box-shadow:none}
+body:not(.job-running) #panel-blocker:has(#block-list:empty) #start-btn{background:var(--surface);color:var(--muted);border:1px solid var(--line-strong)}
+.permission-banner,.setting,.status,.note,.stats{border-radius:0;box-shadow:none}
+.setting,.note,.status,.stats{background:transparent;border:0;border-top:1px solid var(--line);margin:7px 0;padding:8px 0}
+.status-dot{display:none}
+.status{justify-content:space-between}
+.empty-list{background:none;border:0;text-align:left;padding:5px 0;color:var(--muted)}
+.block-list:empty{margin:0;border:0}
+.list-setting:has(.block-list:empty) .list-count{visibility:hidden}
+.actions button:disabled{background:var(--surface);color:var(--muted);border:1px solid var(--line-strong);opacity:1}
+.timing .setting{border:0;padding:5px 0;margin:2px 0}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+#block-results li,#bookmark-list li{margin:4px 0;overflow-wrap:anywhere}

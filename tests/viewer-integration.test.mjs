@@ -60,3 +60,44 @@ test('combined backgrounds coexist, registrations stay domain-scoped, cookie loo
   assert.equal((await opening).opened,true);
   enabledSites=[]; await viewer({type:'blobViewerSitesChanged'});assert.equal(registry.size,0);
 });
+
+test("gallery lazily navigates within one viewer tab and rejects a different requester", async () => {
+  const event = { addListener() {} };
+  const views = [], pulls = [];
+  let receive;
+  const source = {url:"https://www.instagram.com/p/example/",frameId:0,tab:{id:5}};
+  const browser = {
+    runtime:{getURL:p=>"moz-extension://test/"+p,onMessage:{addListener:fn=>{receive=fn;}},onInstalled:event},
+    tabs:{onRemoved:event,onUpdated:event,
+      create:async options=>{views.push(options.url);return {id:42};},
+      update:async (id,options)=>{assert.equal(id,42);views.push(options.url);return {id};},
+      sendMessage:async (id,message,options)=>{
+        assert.equal(id,5);assert.equal(options.frameId,0);pulls.push(message.index);
+        return receive({type:"openPlainImage",srcUrl:"https://example.test/next.png",
+          gallery:{id:message.id,index:message.index}},source);
+      }},
+    storage:{local:{get:async()=>({})},onChanged:event},webRequest:{onBeforeSendHeaders:event}
+  };
+  const ctx=vm.createContext({browser,console,URL,ArrayBuffer,setTimeout,clearTimeout});
+  for(const name of ["lib/platform-detect.js","media-viewer/lib/site-settings.js","media-viewer/background.js"])
+    vm.runInContext(await read(name),ctx,{filename:name});
+  const registered=await receive({type:"registerBlobGallery",count:2},source);
+  await assert.rejects(receive({type:"openPlainImage",srcUrl:"https://example.test/one.png",
+    gallery:{id:registered.id,index:0}},{...source,tab:{id:9}}), /expired/i);
+  const open=receive({type:"openPlainImage",srcUrl:"https://example.test/first.png",gallery:{id:registered.id,index:0}},source);
+  await Promise.resolve();
+  const ready = index => {
+    const url = views[index], parsed = new URL(url);
+    return receive({type:"viewerReady",requestId:parsed.searchParams.get("request")},{frameId:0,url,tab:{id:42}});
+  };
+  const payload = await ready(0); assert.equal(payload.gallery.index,0); assert.equal(payload.platform,"instagram"); await open;
+  assert.equal(pulls.length,0);
+  const message={type:"navigateBlobGallery",id:registered.id,direction:1};
+  assert.equal((await receive(message,{frameId:0,url:views[0],tab:{id:99}})).opened,false);
+  const move=receive(message,{frameId:0,url:views[0],tab:{id:42}});
+  await Promise.resolve();
+  const next = await ready(1); assert.equal(next.gallery.index,1); assert.equal(next.platform,"instagram");
+  assert.equal((await move).opened,true);
+  assert.deepEqual(pulls,[1]);
+  assert.equal(views.length,2);
+});

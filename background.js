@@ -5,6 +5,7 @@ const BLOCK_LIST_KEY = "blockList";
 const FAST_MODE_KEY = "blockerFastMode";
 const ALARM_NAME = "smb-job-tick";
 const JOB_SESSION_KEY = "smbJobSessionId";
+const JOB_AUTH_BASELINE_KEY = "smbJobAuthBaseline";
 // Manual Instagram blocking walks a real profile page, which can take a while.
 const LOCK_TTL_MS = 180000;
 const MANUAL_SWITCH_DELAY_MS = 600;
@@ -260,9 +261,24 @@ async function scheduleNext(delayMs) {
   }, wait);
 }
 
+function moderationResultReason(outcome) {
+  const message = String(outcome.message || "");
+  if (outcome.type === "alreadyBlocked") return "already-blocked";
+  if (outcome.type === "blocked") return "confirmed";
+  if (/nicht gefunden|not found|\b404\b/i.test(message)) return "not-found";
+  if (/ung[üu]ltig|ungueltig|leerer username|invalid/i.test(message)) return "invalid";
+  if (/timeout|timed out|zeitlimit|zeitüberschreitung/i.test(message)) return "timeout";
+  if (/\b40[13]\b|forbidden|zugriff verweigert/i.test(message)) return "access";
+  return outcome.type === "skipped" ? "skipped" : "not-confirmed";
+}
+
 async function applyResult(job, username, outcome) {
   const type = outcome.type;
   job.stats.total += 1;
+  job.results = [...(Array.isArray(job.results) ? job.results : []), {
+    username, type: ["blocked", "alreadyBlocked", "skipped"].includes(type) ? type : "error",
+    reason: moderationResultReason(outcome)
+  }].slice(-250);
   if (type === "blocked") job.stats.blocked += 1;
   else if (type === "alreadyBlocked") job.stats.alreadyBlocked += 1;
   else if (type === "skipped") job.stats.skipped += 1;
@@ -497,6 +513,7 @@ async function startJobLocked(platform, usernames, delayMs, initiatingTabId) {
     processingUsername: null,
     processingStartedAt: null,
   };
+  await captureJobAuthBaseline(job);
   await saveJob(job);
   await scheduleNext(250);
   return job;
@@ -666,7 +683,66 @@ async function probeContentScripts(platform) {
   return { supported: true, tabCount: tabs.length, responsive, diagnostics };
 }
 
+function bookmarkPostUrl(input) {
+  let url;
+  try { url = new URL(input); } catch { return null; }
+  if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
+  const host = url.hostname.replace(/^www\./, "");
+  const path = url.pathname;
+  if (host === "instagram.com" && /^\/(?:p|reel|tv)\/[\w-]+\/?$/.test(path)) {
+    return "https://www.instagram.com" + path.replace(/\/?$/, "/");
+  }
+  if ((host === "x.com" || host === "twitter.com") && /^\/[\w]+\/status\/\d+\/?$/.test(path)) {
+    return "https://x.com" + path.replace(/\/$/, "");
+  }
+  if (host === "tiktok.com" && /^\/@[\w.-]+\/(?:video|photo)\/\d+\/?$/.test(path)) {
+    return "https://www.tiktok.com" + path.replace(/\/$/, "");
+  }
+  if (host === "twitch.tv" && /^\/(?:videos\/\d+|[\w]+\/clip\/[\w-]+)\/?$/.test(path) ||
+      host === "clips.twitch.tv" && /^\/[\w-]+\/?$/.test(path)) {
+    return "https://" + url.hostname + path.replace(/\/$/, "");
+  }
+  return null;
+}
+
+let bookmarkWrites = Promise.resolve();
+function handleBookmarks(message) {
+  const operation = bookmarkWrites.catch(() => {}).then(async () => {
+    const { bookmarksEnabled, postBookmarks } = await browser.storage.local.get(["bookmarksEnabled", "postBookmarks"]);
+    const stored = Array.isArray(postBookmarks) ? postBookmarks.filter(entry =>
+      typeof entry?.url === "string" && bookmarkPostUrl(entry.url) === entry.url &&
+      typeof entry?.note === "string" && entry.note.length <= 240
+    ).slice(0,100) : [];
+    if (message.operation === "read") return { enabled: bookmarksEnabled === true, links: stored };
+    if (message.operation === "enable" && typeof message.enabled === "boolean") {
+      await browser.storage.local.set({bookmarksEnabled:message.enabled});
+      return {enabled:message.enabled,links:stored};
+    }
+    const url = bookmarkPostUrl(message.url);
+    if (!url) throw new Error("Kein unterstützter Beitragslink.");
+    let links = stored;
+    if (message.operation === "save") {
+      if (bookmarksEnabled !== true) throw new Error("Merkliste ist ausgeschaltet.");
+      if (typeof message.note !== "string" || message.note.length > 240) throw new Error("Notiz zu lang.");
+      if (stored.length >= 100 && !stored.some(entry => entry.url === url)) throw new Error("Merkliste ist voll (100 Einträge).");
+      links = [{url,note:message.note.trim()}, ...stored.filter(entry => entry.url !== url)];
+    } else if (message.operation === "remove") {
+      links = stored.filter(entry => entry.url !== url);
+    } else {
+      throw new Error("Unbekannte Aktion.");
+    }
+    await browser.storage.local.set({postBookmarks:links});
+    return {enabled:bookmarksEnabled === true,links};
+  });
+  bookmarkWrites = operation;
+  return operation;
+}
+
 browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "post-bookmarks") {
+    if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
+    return handleBookmarks(message);
+  }
   if (message?.type === "get-liker-settings") return getLikerSettings();
   if (message?.type === "set-liker-settings") {
     if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
@@ -711,6 +787,21 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (message.type === "block-list-mutate") {
     return mutateBlockList(message.platform, message.username, message.operation);
   }
+  if (message.type === "retry-job-account") {
+    if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;
+    return serializeJob(async () => {
+      const job = await getJob();
+      if (job?.status === "running") throw new Error("Ein Job läuft bereits.");
+      if (job?.platform !== message.platform || !job.results?.some(row => row.type === "error" && row.username === message.username)) {
+        throw new Error("Kein fehlgeschlagener Eintrag für diesen Account.");
+      }
+      const list = await getAllBlockEntries();
+      if (!list.some(row => row.platform === message.platform && row.username === message.username)) {
+        throw new Error("Der Account steht nicht mehr auf der Blockliste.");
+      }
+      return startJobLocked(message.platform,[message.username],message.delayMs,message.initiatingTabId);
+    });
+  }
   if (message.type === "start-job") {
     return startJob(message.platform, message.usernames, message.delayMs, message.initiatingTabId);
   }
@@ -722,14 +813,72 @@ browser.runtime.onMessage.addListener((message, sender) => {
 });
 
 // A cookie-store binding alone cannot distinguish logins in that store.
-// Stop conservatively on observed changes to known authentication cookies.
-// Only cookie metadata is used; values are not copied, logged or persisted.
+// Firefox may expose the replacement value on both events. Compare with the
+// start-of-job baseline; the browser-session record only holds salted digests.
 const JOB_AUTH_COOKIES = Object.freeze({
   instagram: { domains: ["instagram.com"], names: ["sessionid", "ds_user_id"] },
   x: { domains: ["x.com", "twitter.com"], names: ["auth_token", "twid"] },
   tiktok: { domains: ["tiktok.com"], names: ["sessionid", "sessionid_ss", "sid_tt", "uid_tt", "uid_tt_ss"] },
   twitch: { domains: ["twitch.tv"], names: ["auth-token"] },
 });
+
+const pendingAuthOverwrites = new Map();
+
+function authCookieIdentity(cookie) {
+  return JSON.stringify([cookie.storeId, cookie.name, cookie.domain, cookie.path,
+    cookie.hostOnly, cookie.httpOnly, cookie.secure, cookie.sameSite, cookie.session,
+    cookie.firstPartyDomain, cookie.partitionKey?.topLevelSite,
+    cookie.partitionKey?.hasCrossSiteAncestor]);
+}
+
+async function authCookieDigest(salt, value) {
+  const bytes = new TextEncoder().encode(JSON.stringify([salt,value]));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
+}
+
+async function captureJobAuthBaseline(job) {
+  const rule = JOB_AUTH_COOKIES[job.platform];
+  if (!rule || !browser.cookies?.getAll || !browser.storage.session) return;
+  try {
+    const salt = crypto.randomUUID();
+    const rows = await Promise.all(rule.domains.map(domain =>
+      browser.cookies.getAll({domain,storeId:job.executionContext.cookieStoreId})));
+    const digests = Object.create(null);
+    for (const cookie of rows.flat()) {
+      if (rule.names.includes(cookie.name) && typeof cookie.value === "string" && cookie.value) {
+        digests[authCookieIdentity(cookie)] = await authCookieDigest(salt,cookie.value);
+      }
+    }
+    await browser.storage.session.set({[JOB_AUTH_BASELINE_KEY]:{jobId:job.id,capturedAt:Date.now(),salt,digests}});
+  } catch {
+  }
+}
+
+async function isConfirmedAuthRefresh(job, key, replacement, receivedAt) {
+  if (typeof replacement !== "string" || !replacement) return false;
+  try {
+    const stored = await browser.storage.session.get(JOB_AUTH_BASELINE_KEY);
+    const baseline = stored[JOB_AUTH_BASELINE_KEY];
+    return baseline?.jobId === job.id && baseline.capturedAt < receivedAt && Boolean(baseline.digests[key]) &&
+      baseline.digests[key] === await authCookieDigest(baseline.salt,replacement);
+  } catch {
+    return false;
+  }
+}
+
+function waitForAuthReplacement(key) {
+  return new Promise(resolve => {
+    const finish = same => {
+      clearTimeout(timer);
+      if (pendingAuthOverwrites.get(key) === complete) pendingAuthOverwrites.delete(key);
+      resolve(same);
+    };
+    const timer = setTimeout(() => finish(false), 200);
+    const complete = candidate => finish(typeof candidate === "string" ? candidate : null);
+    pendingAuthOverwrites.set(key, complete);
+  });
+}
 
 function onJobAuthCookieChanged(change) {
   const { name, domain, storeId } = change?.cookie || {};
@@ -741,10 +890,24 @@ function onJobAuthCookieChanged(change) {
       rule.domains.some(root => host === root || host.endsWith("." + root));
   });
   if (!platforms.length) return;
+  const { cookie, cause, removed } = change;
+  const receivedAt = Date.now();
+  const key = authCookieIdentity(cookie);
+  const pending = pendingAuthOverwrites.get(key);
+  if (pending && removed === false && cause === "explicit") {
+    pending(cookie.value);
+    return;
+  }
+  if (pending) pending(false);
+  const unchanged = removed === true && cause === "overwrite" &&
+    typeof cookie.value === "string" && cookie.value.length > 0 &&
+    typeof cookie.path === "string"
+    ? waitForAuthReplacement(key) : null;
   return serializeJob(async () => {
     const job = await getJob();
     if (job?.status !== "running" || !platforms.includes(job.platform) ||
         job.executionContext?.cookieStoreId !== storeId) return;
+    if (unchanged && await isConfirmedAuthRefresh(job,key,await unchanged,receivedAt)) return;
     job.status = "stopped";
     job.lastMessage = "Anmeldesitzung hat sich geändert. Bitte Konto prüfen und Blockierung erneut starten.";
     job.processingUsername = null;

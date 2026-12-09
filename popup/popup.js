@@ -151,6 +151,30 @@ function renderBlockList(list) {
 }
 
 function renderJob(job) {
+  const panel = document.getElementById("block-results");
+  const list = document.getElementById("block-results-list");
+  if (panel && list) {
+    const rows = job?.results || [];
+    const labels = {blocked:"Blockiert", alreadyBlocked:"Bereits blockiert", skipped:"Übersprungen", error:"Fehlgeschlagen"};
+    panel.hidden = !rows.length;
+    list.replaceChildren(...rows.map(row => {
+      const item = document.createElement("li");
+      const reasons = {"not-found":"Account nicht gefunden",invalid:"Name ungültig",
+        timeout:"Zeitüberschreitung",access:"Zugriff verweigert","not-confirmed":"Keine Bestätigung der Plattform"};
+      const reason = reasons[row.reason];
+      item.textContent = "@" + row.username + " · " + (labels[row.type] || "Unbekannt") +
+        (reason ? " · " + reason : "");
+      if (row.type === "error" && job.status !== "running") {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Erneut versuchen";
+        retry.setAttribute("aria-label","Blockierung für @" + row.username + " erneut versuchen");
+        retry.addEventListener("click", () => void startModerationFromPopup(row.username));
+        item.append(" ",retry);
+      }
+      return item;
+    }));
+  }
   if (!job) {
     blockerDot.className = "status-dot idle";
     blockerStatus.textContent = "Bereit";
@@ -377,7 +401,7 @@ clearBtn.addEventListener("click", async () => {
   await refreshBlockList();
 });
 
-async function startModerationFromPopup() {
+async function startModerationFromPopup(retryUsername = null) {
   const platform = activePlatform;
   const initiatingTab = browser.tabs.query({ active: true, currentWindow: true }).then(tabs => tabs[0] || null).catch(() => null);
 
@@ -407,7 +431,10 @@ async function startModerationFromPopup() {
     const source = await initiatingTab;
     if (platform !== activePlatform) return;
     if (!Number.isInteger(source?.id)) throw new Error("Kein aktiver Start-Tab verfügbar.");
-    await browser.runtime.sendMessage({ type: "start-job", platform, usernames, delayMs, initiatingTabId: source.id });
+    const message = typeof retryUsername === "string"
+      ? {type:"retry-job-account",platform,username:retryUsername,delayMs,initiatingTabId:source.id}
+      : {type:"start-job",platform,usernames,delayMs,initiatingTabId:source.id};
+    await browser.runtime.sendMessage(message);
     await refreshBlockerJob();
   } catch (error) {
     blockerDot.className = "status-dot stopped";
@@ -674,3 +701,48 @@ browser.storage.onChanged.addListener((changes, area) => {
   }
 });
 loadMediaSorterSettings().catch(console.error);
+
+{
+  const area = document.getElementById("post-bookmarks");
+  const enabled = document.getElementById("bookmarks-enabled");
+  const form = document.getElementById("bookmark-form");
+  const note = document.getElementById("bookmark-note");
+  const list = document.getElementById("bookmark-list");
+  const status = document.getElementById("bookmark-status");
+  const send = (operation, rest = {}) => browser.runtime.sendMessage({type:"post-bookmarks",operation,...rest});
+  function render(state) {
+    enabled.checked = state.enabled;
+    form.hidden = !state.enabled;
+    list.replaceChildren(...state.links.map(entry => {
+      const row = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = entry.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = entry.note || entry.url;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Entfernen";
+      remove.addEventListener("click", () => void run(() => send("remove",{url:entry.url})));
+      row.append(link, " ", remove);
+      return row;
+    }));
+  }
+  async function run(action) {
+    status.textContent = "";
+    try { render(await action()); }
+    catch (error) { status.textContent = error.message || "Merkliste nicht verfügbar."; }
+  }
+  area?.addEventListener("toggle", () => { if (area.open) void run(() => send("read")); });
+  enabled?.addEventListener("change", () => void run(() => send("enable",{enabled:enabled.checked})));
+  form?.addEventListener("submit", event => {
+    event.preventDefault();
+    void run(async () => {
+      const [tab] = await browser.tabs.query({active:true,currentWindow:true});
+      const result = await send("save",{url:tab?.url,note:note.value});
+      note.value = "";
+      status.textContent = "Beitrag gemerkt.";
+      return result;
+    });
+  });
+}

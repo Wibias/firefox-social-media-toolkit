@@ -16,6 +16,12 @@
       <output id="zoom-level" aria-live="polite">Fit</output>
       <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
       <button id="zoom-reset" type="button">Reset</button>
+      <output id="media-resolution" aria-live="polite"></output>
+      <span id="gallery-controls" hidden>
+        <button id="gallery-prev" type="button" aria-label="Previous item">‹</button>
+        <output id="gallery-position" aria-live="polite"></output>
+        <button id="gallery-next" type="button" aria-label="Next item">›</button>
+      </span>
       <span id="volume-controls" class="volume-controls" hidden>
         <button id="volume-mute" type="button" aria-label="Mute" aria-pressed="false">Mute</button>
         <input id="volume-slider" type="range" min="0" max="100" value="100" step="1" aria-label="Volume" />

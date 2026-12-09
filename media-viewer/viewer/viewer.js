@@ -898,7 +898,15 @@
     syncVolumeControls();
   }
 
+  const resolutionOutput = document.querySelector("#media-resolution");
+  let fallbackVariant = false;
+  function showResolution(size) {
+    if (!resolutionOutput) return;
+    resolutionOutput.textContent = `${size.width} × ${size.height} px${fallbackVariant ? " · Fallback variant" : ""}`;
+  }
+
   function showMedia(media, size) {
+    showResolution(size);
     mediaElement = media;
     mediaSize = size;
     mediaWrap = document.createElement("div");
@@ -936,6 +944,7 @@
     }
 
     const wasAtFitScale = isAtFitScale();
+    showResolution(size);
     mediaSize = size;
     mediaWrap.style.height = `${size.height}px`;
     mediaWrap.style.width = `${size.width}px`;
@@ -1167,6 +1176,35 @@
     window.addEventListener("resize", handleResize);
   }
 
+  function bindGallery(gallery) {
+    const controls = document.querySelector("#gallery-controls");
+    if (!gallery || !controls) return;
+    const prev = document.querySelector("#gallery-prev");
+    const next = document.querySelector("#gallery-next");
+    const position = document.querySelector("#gallery-position");
+    const label = `${gallery.index + 1} / ${gallery.count}`;
+    function reset(message = label) {
+      prev.disabled = gallery.index === 0;
+      next.disabled = gallery.index + 1 === gallery.count;
+      position.textContent = message;
+    }
+    async function move(direction) {
+      prev.disabled = next.disabled = true;
+      position.textContent = "Loading…";
+      try {
+        const result = await browser.runtime.sendMessage({type:"navigateBlobGallery",id:gallery.id,direction});
+        if (!result?.opened) reset(result?.error || "Item unavailable.");
+      } catch {
+        reset("Item unavailable.");
+      }
+    }
+    controls.hidden = false;
+    zoomControls.hidden = false;
+    reset();
+    prev.addEventListener("click", () => void move(-1));
+    next.addEventListener("click", () => void move(1));
+  }
+
   async function loadMedia() {
     if (!requestId) {
       throw new Error("The media request is missing.");
@@ -1176,6 +1214,7 @@
       type: "viewerReady",
       requestId
     });
+    document.documentElement.dataset.viewerPlatform = payload?.platform ?? "";
     if (payload?.stream === true) {
       streamMode = true;
       try {
@@ -1187,6 +1226,7 @@
       return;
     }
 
+    bindGallery(payload?.gallery);
     const bytes = normalizeBytes(payload?.bytes);
     const srcUrl = typeof payload?.srcUrl === "string" ? payload.srcUrl : "";
     if (!bytes && srcUrl) {
@@ -1249,6 +1289,7 @@
           : `The image could not be loaded (${urls.length} variant${urls.length === 1 ? "" : "s"} tried).`);
       }
 
+      fallbackVariant = attempt > 1;
       showMedia(bestMedia, bestSize);
       return;
     }

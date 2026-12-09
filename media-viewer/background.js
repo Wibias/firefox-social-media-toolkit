@@ -105,7 +105,43 @@ function viewerUrl(requestId) {
   return `${browser.runtime.getURL(VIEWER_PATH)}?request=${encodeURIComponent(requestId)}`;
 }
 
+const galleries = new Map();
+
+function registerGallery(message, sender) {
+  if (!Number.isInteger(sender.tab?.id) || !Number.isInteger(sender.frameId) ||
+      !Number.isInteger(message.count) || message.count < 1 || message.count > 100) return undefined;
+  for (const [id, entry] of galleries) {
+    if (entry.source === sender.tab.id && entry.frame === sender.frameId) galleries.delete(id);
+  }
+  if (galleries.size >= 24) galleries.delete(galleries.keys().next().value);
+  const id = createRequestId();
+  galleries.set(id, {id, source:sender.tab.id, frame:sender.frameId, sourceUrl:sender.url,
+    count:message.count, viewer:null, index:0, expected:0});
+  return Promise.resolve({id});
+}
+
+function navigateGallery(message, sender) {
+  const entry = galleries.get(message.id);
+  if (!entry || entry.viewer !== sender.tab?.id || sender.frameId !== 0 ||
+      !sender.url?.startsWith(browser.runtime.getURL(VIEWER_PATH) + "?") ||
+      entry.expected !== null || ![-1,1].includes(message.direction)) {
+    return Promise.resolve({opened:false,error:"Gallery navigation is unavailable."});
+  }
+  const index = entry.index + message.direction;
+  if (index < 0 || index >= entry.count) return Promise.resolve({opened:false,error:"No more items."});
+  entry.expected = index;
+  return browser.tabs.sendMessage(entry.source,{type:"readGalleryItem",id:entry.id,index},{frameId:entry.frame})
+    .catch(() => ({opened:false,error:"The source is no longer available."}))
+    .finally(() => { if (entry.expected === index) entry.expected = null; });
+}
+
 function openViewer(message, sender) {
+  const gallery = message.gallery ? galleries.get(message.gallery.id) : null;
+  if (message.gallery && (!gallery || gallery.source !== sender.tab?.id ||
+      gallery.frame !== sender.frameId || gallery.sourceUrl !== sender.url ||
+      gallery.expected !== message.gallery.index)) {
+    return Promise.reject(new Error("Gallery request expired"));
+  }
   const bytes = normalizeBytes(message.bytes);
   const srcUrl = typeof message.srcUrl === "string" ? message.srcUrl.trim() : "";
   const srcUrls = Array.isArray(message.srcUrls)
@@ -133,7 +169,9 @@ function openViewer(message, sender) {
     audioBytes: normalizeBytes(message.audioBytes),
     audioMimeType: typeof message.audioMimeType === "string" ? message.audioMimeType : "",
     sourceTabId: sender.tab.id,
-    tabId: null,
+    platform: globalThis.SocialMediaPlatforms?.forUrl(sender.url ?? sender.tab.url) ?? null,
+    gallery: gallery ? {id:gallery.id,index:message.gallery.index,count:gallery.count} : null,
+    tabId: gallery?.viewer ?? null,
     timer: setTimeout(() => failRequest(requestId, new Error("Viewer request timed out")), REQUEST_TIMEOUT_MS),
     readyPromise,
     rejectReady,
@@ -141,12 +179,12 @@ function openViewer(message, sender) {
   };
   pendingRequests.set(requestId, request);
 
-  return browser.tabs.create({
-    active: true,
-    openerTabId: sender.tab.id,
-    url: viewerUrl(requestId)
-  }).then((tab) => {
+  const tabPromise = request.tabId === null
+    ? browser.tabs.create({active:true,openerTabId:sender.tab.id,url:viewerUrl(requestId)})
+    : browser.tabs.update(request.tabId,{url:viewerUrl(requestId)});
+  return tabPromise.then((tab) => {
     request.tabId = tab?.id ?? null;
+    if (gallery) gallery.viewer = request.tabId;
     return request.readyPromise.then(() => ({ opened: true, requestId }));
   }, (error) => {
     failRequest(requestId, error);
@@ -168,6 +206,7 @@ function openStreamViewer(message, sender) {
     kind: "video",
     mimeType: typeof message.mimeType === "string" ? message.mimeType : "",
     sourceTabId: sender.tab.id,
+    platform: globalThis.SocialMediaPlatforms?.forUrl(sender.url ?? sender.tab.url) ?? null,
     sourceRequestId: message.sourceRequestId,
     tabId: null,
     timer: setTimeout(() => failRequest(requestId, new Error("Streaming viewer request timed out")), REQUEST_TIMEOUT_MS),
@@ -260,7 +299,8 @@ function getStreamRequest(message, sender) {
 
 function handleViewerReady(message, sender) {
   const request = pendingRequests.get(message.requestId);
-  if (!request || !isExpectedViewerTab(request, sender)) {
+  if (!request || !isExpectedViewerTab(request, sender) ||
+      (request.gallery && (!sender.url?.startsWith(browser.runtime.getURL(VIEWER_PATH) + "?") || sender.frameId !== 0))) {
     return Promise.reject(new Error("Viewer request expired"));
   }
 
@@ -274,6 +314,7 @@ function handleViewerReady(message, sender) {
     scheduleStreamCleanup(request);
     return Promise.resolve({
       stream: true,
+      platform: request.platform,
       kind: request.kind,
       mimeType: request.mimeType
     });
@@ -292,6 +333,16 @@ function handleViewerReady(message, sender) {
       audioBytes: request.audioBytes || null,
       audioMimeType: request.audioMimeType || ""
     };
+  if (request.gallery) {
+    const entry = galleries.get(request.gallery.id);
+    if (entry && entry.expected === request.gallery.index) {
+      entry.viewer = sender.tab.id;
+      entry.index = request.gallery.index;
+      entry.expected = null;
+      payload.gallery = request.gallery;
+    }
+  }
+  payload.platform = request.platform;
   request.resolveReady(payload);
   forgetRequest(message.requestId);
   return Promise.resolve(payload);
@@ -415,6 +466,8 @@ async function downloadTikTokRendition(message, sender) {
 }
 
 browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "registerBlobGallery") return registerGallery(message,sender);
+  if (message?.type === "navigateBlobGallery") return navigateGallery(message,sender);
   if (message?.type === "blobViewerTikTokDownload") return downloadTikTokRendition(message,sender);
   if (message?.type === "blobViewerTikTokCancelDownload") {
     const request = tiktokDownloads.get(sender?.tab?.id);
@@ -625,6 +678,9 @@ async function injectIntoTab(tabId) {
 }
 
 browser.tabs.onRemoved.addListener((tabId) => {
+  for (const [id,entry] of galleries) {
+    if (entry.source === tabId || entry.viewer === tabId) galleries.delete(id);
+  }
   tiktokDownloads.get(tabId)?.controller.abort();
   pendingRequests.forEach((request, requestId) => {
     if (request.tabId === tabId) {

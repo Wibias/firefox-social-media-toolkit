@@ -9,11 +9,10 @@
 <body data-platform="instagram">
   <header>
     <h1>Social Media Toolkit</h1>
-    <p class="subtitle">Moderationswerkzeuge für Instagram, X, TikTok und Twitch</p>
     <a class="media-viewer-nav" href="../media-viewer/popup/popup.html">Media Viewer öffnen ↗</a>
   </header>
 
-  <section class="platform-switch">
+  <section class="platform-switch" aria-label="Plattform">
     <button type="button" class="platform-btn active" data-platform="instagram" aria-pressed="true">Instagram</button>
     <button type="button" class="platform-btn" data-platform="x" aria-pressed="false">X</button>
     <button type="button" class="platform-btn" data-platform="tiktok" aria-pressed="false">TikTok</button>
@@ -25,12 +24,12 @@
     <button type="button" id="permission-btn" class="primary small">Zugriff erlauben</button>
   </section>
 
-  <nav id="instagram-submenus" class="tiktok-submenus">
+  <nav aria-label="Instagram-Werkzeug" id="instagram-submenus" class="tiktok-submenus">
     <button type="button" class="instagram-submenu-btn submenu-btn active" data-tab="blocker" aria-pressed="true">Bulk Blocker</button>
     <button type="button" class="instagram-submenu-btn submenu-btn" data-tab="media-sorter" aria-pressed="false">Media Sorter</button>
   </nav>
 
-  <nav id="tiktok-submenus" class="tiktok-submenus" hidden>
+  <nav aria-label="TikTok-Werkzeug" id="tiktok-submenus" class="tiktok-submenus" hidden>
     <button type="button" class="submenu-btn active" data-tab="blocker">Bulk Blocker</button>
     <button type="button" class="submenu-btn" data-tab="liker">Auto-Liker</button>
   </nav>
@@ -118,22 +117,6 @@
       </p>
     </section>
 
-    <section class="setting fast-mode-setting">
-      <label class="toggle-row" for="blocker-fast-mode">
-        <span class="label-text">Fast Mode</span>
-        <input type="checkbox" id="blocker-fast-mode" checked />
-        <span class="toggle-switch"></span>
-      </label>
-      <p class="hint">Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.</p>
-    </section>
-
-    <section class="setting delay-setting">
-      <label for="blocker-delay">Pause zwischen Accounts</label>
-      <div class="delay-row">
-        <input type="range" id="blocker-delay" min="0.5" max="10" step="0.5" value="3" />
-        <output id="blocker-delay-value">3 s</output>
-      </div>
-    </section>
 
     <section class="actions">
       <button type="button" id="start-btn" class="primary">Blockierung starten</button>
@@ -149,6 +132,29 @@
       <span class="mode-chip" id="blocker-mode" hidden>Manuell</span>
     </section>
 
+    <details class="note timing"><summary>Ausführung einstellen</summary>
+    <section class="setting fast-mode-setting">
+      <label class="toggle-row" for="blocker-fast-mode">
+        <span class="label-text">Kürzere Pausen</span>
+        <input type="checkbox" id="blocker-fast-mode" checked />
+        <span class="toggle-switch"></span>
+      </label>
+      <p class="hint">Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.</p>
+    </section>
+
+    <section class="setting delay-setting">
+      <label for="blocker-delay">Pause zwischen Accounts</label>
+      <div class="delay-row">
+        <input type="range" id="blocker-delay" min="0.5" max="10" step="0.5" value="3" />
+        <output id="blocker-delay-value">3 s</output>
+      </div>
+    </section>
+    </details>
+    <details id="block-results" hidden>
+      <summary>Ergebnisse je Account</summary>
+      <p>Letzte 250 verarbeitete Accounts. Fehlgeschlagene Accounts können einzeln erneut versucht werden.</p>
+      <ul id="block-results-list"></ul>
+    </details>
     <section class="stats" id="stats-panel" aria-label="Blockier-Statistik" hidden>
       <span><strong id="stat-blocked">0</strong> blockiert</span>
       <span><strong id="stat-already">0</strong> bereits</span>
@@ -157,6 +163,18 @@
     </section>
   </section>
 
+  <details class="note" id="post-bookmarks">
+    <summary>Optionale Merkliste</summary>
+    <p>Nur ausdrücklich gemerkte Beitragslinks und Notizen werden lokal gespeichert. Keine Bilder, Videos, Blob-Links oder Synchronisierung.</p>
+    <label><input id="bookmarks-enabled" type="checkbox"> Speichern erlauben</label>
+    <form id="bookmark-form" hidden>
+      <label for="bookmark-note">Notiz (optional)</label>
+      <input id="bookmark-note" maxlength="240" autocomplete="off">
+      <button type="submit">Aktuellen Beitrag merken</button>
+    </form>
+    <ul id="bookmark-list"></ul>
+    <p id="bookmark-status" role="status"></p>
+  </details>
   <details class="note" id="footer-details">
     <summary>Hinweis zur Ausführung</summary>
     <p id="footer-note">Läuft im Hintergrund über Session-APIs und nutzt bei Bedarf einen Instagram-Tab. Nach Extension-Updates Extension und Tab neu laden.</p>
