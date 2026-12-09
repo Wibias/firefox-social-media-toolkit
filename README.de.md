@@ -1,6 +1,6 @@
 # Social Media Toolkit
 
-Die [GitHub-Vorabversionen](https://github.com/Wibias/firefox-social-media-toolkit/releases) bieten ab Version 2.11.2 die unsignierte XPI direkt zum Download an. Zum temporären Testen in `about:debugging#/runtime/this-firefox` **Temporäres Add-on laden** wählen und die XPI öffnen. Für eine dauerhafte Installation in regulärem Firefox ist weiterhin eine Mozilla-Signatur erforderlich.
+Die [GitHub-Vorabversionen](https://github.com/Wibias/firefox-social-media-toolkit/releases) bieten ab Version 2.11.3 die unsignierte XPI direkt zum Download an. Zum temporären Testen in `about:debugging#/runtime/this-firefox` **Temporäres Add-on laden** wählen und die XPI öffnen. Für eine dauerhafte Installation in regulärem Firefox ist weiterhin eine Mozilla-Signatur erforderlich.
 Auto-Liker-Einstellungen werden lokal gespeichert. Firefox Sync ist nur mit optionaler Datenfreigabe möglich.
 
 Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
