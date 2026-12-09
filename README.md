@@ -1,5 +1,6 @@
 # Social Media Toolkit
 
+From version 2.11.1, download the unsigned XPI directly from [GitHub prereleases](https://github.com/Wibias/firefox-social-media-toolkit/releases). To test it temporarily, choose **Load Temporary Add-on** in `about:debugging#/runtime/this-firefox` and select the downloaded XPI. Permanent installation in standard Firefox still requires a Mozilla signature.
 A Firefox extension for social-media moderation, media sorting and viewing.
 
 [Deutsch](README.de.md) | [Privacy](PRIVACY.md) | [Security](SECURITY.md) | [Changelog](CHANGELOG.md)
@@ -62,4 +63,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 2.11.0 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 2.11.1 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
