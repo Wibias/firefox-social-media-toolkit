@@ -6,6 +6,18 @@
   z-index: 2147483647 !important;
 }
 
+/* The overlay is out of flow from the moment it is created. Without this it
+   briefly participates in flex/grid layout inside a media host and pushes
+   sibling content (for example plugin icons) sideways before repositioning. */
+.blob-image-viewer__control {
+  contain: layout style !important;
+  float: none !important;
+  clear: none !important;
+  inline-size: 23px !important;
+  block-size: 23px !important;
+  margin: 0 !important;
+}
+
 .blob-image-viewer__control {
   align-items: center !important;
   background: rgba(56, 189, 248, 0.75) !important;
@@ -62,9 +74,11 @@
 .blob-image-viewer__control[data-state="loading"] {
   background: rgba(250, 204, 21, 0.92) !important;
   height: 23px !important;
+  block-size: 23px !important;
   min-width: 72px !important;
   padding: 0 5px !important;
   width: 72px !important;
+  inline-size: 72px !important;
 }
 
 .blob-image-viewer__control[data-state="ok"],
@@ -74,6 +88,7 @@
   min-width: 23px !important;
   padding: 0 6px !important;
   width: auto !important;
+  inline-size: auto !important;
 }
 
 .blob-image-viewer__control[data-state="error"] {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11.4 (release candidate)
+
+- Fix viewer overlay controls briefly shifting plugin icons and other flex/grid content sideways before positioning. The control is now out of flow from creation, is forced to a fixed 23 px box with zero margin and layout containment, and is positioned before it is moved into a media host.
+
 ## 2.11.3 (release candidate)
 
 - Prevent Instagram queues from stopping on unrelated embedded-site cookies or a SameSite metadata refresh. Session changes and logout still stop the queue.
