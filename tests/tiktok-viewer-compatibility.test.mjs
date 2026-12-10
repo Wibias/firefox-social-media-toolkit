@@ -9,7 +9,7 @@ test('TikTok viewer is registered but startup MAIN bridge is excluded by default
   let listener, stored={enabledSites:[{host:'tiktok.com',includeSubdomains:true},{host:'instagram.com',includeSubdomains:true}]};
   const event=()=>({addListener(){}});
   const tab={id:7,url:'https://www.tiktok.com/foryou'};
-  const browser={runtime:{getURL:p=>'moz-extension://test/'+p,onMessage:{addListener:fn=>listener=fn},onInstalled:event(),onStartup:event()},storage:{local:{get:async k=>({[k]:stored[k]})},onChanged:event()},tabs:{get:async()=>tab,onRemoved:event()},scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts)registry.set(s.id,s)},executeScript:async opts=>{executions.push(opts)},insertCSS:async opts=>{css.push(opts)}}};
+  const browser={runtime:{getURL:p=>'moz-extension://test/'+p,onMessage:{addListener:fn=>listener=fn},onInstalled:event(),onStartup:event()},storage:{local:{get:async k=>Array.isArray(k)?Object.fromEntries(k.map(key=>[key,stored[key]])):({[k]:stored[k]})},onChanged:event()},tabs:{get:async()=>tab,onRemoved:event()},scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts)registry.set(s.id,s)},updateContentScripts:async scripts=>{for(const s of scripts)registry.set(s.id,s)},executeScript:async opts=>{executions.push(opts)},insertCSS:async opts=>{css.push(opts)}}};
   const ctx=vm.createContext({browser,console,URL,ArrayBuffer,setTimeout,clearTimeout});
   vm.runInContext(await read('media-viewer/lib/site-settings.js'),ctx);
   vm.runInContext(await read('media-viewer/background.js'),ctx);
@@ -38,7 +38,7 @@ test('TikTok viewer is registered but startup MAIN bridge is excluded by default
   assert.ok(!executions[1].files.includes('media-viewer/bridge/tiktok-early-opt-in.js'));
   stored.viewerTikTokEarlyTracing=true;
   await update({tabId:7,inject:true});
-  assert.equal(main().excludeMatches,undefined);
+  assert.equal(main().excludeMatches.length,0);
   assert.equal(executions[2].world,'MAIN');
   assert.equal(main().js[0],'media-viewer/bridge/tiktok-early-opt-in.js');
   assert.equal(executions[2].files[0],'media-viewer/bridge/tiktok-early-opt-in.js');

@@ -588,32 +588,28 @@ function syncRegisteredScripts() {
 }
 
 async function applyRegisteredScripts() {
-  if (!browser.scripting?.registerContentScripts) {
-    return;
-  }
+  const scripting = browser.scripting;
+  if (!scripting?.registerContentScripts) return;
 
-  try {
-    const ids = [ISOLATED_SCRIPT_ID, MAIN_SCRIPT_ID];
-    const existing = browser.scripting.getRegisteredContentScripts
-      ? (await browser.scripting.getRegisteredContentScripts({ ids })).map(script => script.id)
-      : ids;
-    if (existing.length) await browser.scripting.unregisterContentScripts({ ids: existing });
-  } catch {
-    // Scripts were not registered yet.
-  }
-
-  const allSites = await loadAllSites();
-  headerSites = await loadEnabledSites();
-  if (allSites && !headerSites.some((site) =>
+  const stored = await browser.storage.local.get([
+    BlobViewerSites.ALL_SITES_KEY, BlobViewerSites.STORAGE_KEY, TIKTOK_EARLY_KEY
+  ]);
+  const allSites = stored[BlobViewerSites.ALL_SITES_KEY] === true;
+  const early = stored[TIKTOK_EARLY_KEY] === true;
+  const sites = BlobViewerSites.normalizeSites(stored[BlobViewerSites.STORAGE_KEY]);
+  if (allSites && !sites.some(site =>
     site.host === "instagram.com" || site.host.endsWith(".instagram.com"))) {
-    headerSites = [...headerSites, { host: "instagram.com", includeSubdomains: true }];
+    sites.push({ host: "instagram.com", includeSubdomains: true });
   }
-  const matches = BlobViewerSites.contentMatches(headerSites, allSites);
+  headerSites = sites;
+
+  const matches = BlobViewerSites.contentMatches(sites, allSites);
+  const existing = await scripting.getRegisteredContentScripts({ ids: [ISOLATED_SCRIPT_ID, MAIN_SCRIPT_ID] });
   if (!matches.length) {
+    if (existing.length) await scripting.unregisterContentScripts({ ids: existing.map(script => script.id) });
     return;
   }
 
-  const early = await tiktokEarlyTracing();
   const mainMatches = early ? matches : matches.filter(pattern => !isTikTokPattern(pattern));
   const scripts = [
     {
@@ -635,13 +631,26 @@ async function applyRegisteredScripts() {
   if (mainMatches.length) scripts.push({
       id: MAIN_SCRIPT_ID,
       matches: mainMatches,
-      ...(early ? {} : { excludeMatches: TIKTOK_PATTERNS }),
+      excludeMatches: early ? [] : TIKTOK_PATTERNS,
       js: early ? earlyBridgeFiles : mainBridgeFiles,
       runAt: "document_start",
       world: "MAIN",
       persistAcrossSessions: true
     });
-  await browser.scripting.registerContentScripts(scripts);
+  const byId = new Map(existing.map(script => [script.id, script]));
+  const obsolete = existing.filter(script => !scripts.some(next => next.id === script.id));
+  const missing = scripts.filter(script => !byId.has(script.id));
+  const changed = scripts.filter(script => {
+    const current = byId.get(script.id);
+    if (!current) return false;
+    return ["matches", "excludeMatches", "js", "css"].some(key =>
+      JSON.stringify(current[key] ?? []) !== JSON.stringify(script[key] ?? []))
+      || (current.world ?? "ISOLATED") !== (script.world ?? "ISOLATED")
+      || current.runAt !== script.runAt || current.persistAcrossSessions === false;
+  });
+  if (obsolete.length) await scripting.unregisterContentScripts({ ids: obsolete.map(script => script.id) });
+  if (changed.length) await scripting.updateContentScripts(changed);
+  if (missing.length) await scripting.registerContentScripts(missing);
 }
 
 async function injectIntoTab(tabId) {
@@ -692,7 +701,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 });
 
 browser.storage?.onChanged?.addListener?.((changes, area) => {
-  if (area === "local" && (changes[BlobViewerSites.STORAGE_KEY] || changes[TIKTOK_EARLY_KEY])) {
+  if (area === "local" && (changes[BlobViewerSites.STORAGE_KEY] || changes[BlobViewerSites.ALL_SITES_KEY] || changes[TIKTOK_EARLY_KEY])) {
     void syncRegisteredScripts().catch(() => undefined);
   }
 });

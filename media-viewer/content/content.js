@@ -1849,6 +1849,9 @@
     }
 
     const { host, hostRect } = frame;
+    if (getComputedStyle(host).position === "static") {
+      return false;
+    }
     const layoutWidth = host.offsetWidth || 0;
     const layoutHeight = host.offsetHeight || 0;
     const scaleX = layoutWidth > 0 ? hostRect.width / layoutWidth : 1;
@@ -1857,9 +1860,6 @@
     const safeY = scaleY > 0.1 ? scaleY : 1;
 
     if (button.parentElement !== host) {
-      if (window.getComputedStyle(host).position === "static") {
-        host.style.position = "relative";
-      }
       button.style.setProperty("position", "absolute", "important");
       button.style.setProperty("contain", "layout style", "important");
       button.style.setProperty("float", "none", "important");
@@ -1935,13 +1935,13 @@
       return;
     }
 
-    if (!isTikTokPage && !dialog && !tallOverlay
-      && host && host !== document.body && host !== document.documentElement) {
+    if (isInstagramPage && !dialog && !tallOverlay
+      && host && host !== document.body && host !== document.documentElement
+      && getComputedStyle(host).position !== "static") {
       // Mounted inside the media tile, so the browser moves the control with
       // the tile itself. The offset is set once per host instead of on every
       // scroll frame, which keeps large grids responsive.
       if (button.parentElement !== host) {
-        if (getComputedStyle(host).position === "static") host.style.position = "relative";
         const hostRect = host.getBoundingClientRect();
         const insetLeft = Math.max(controlInset, rect.left - hostRect.left + controlInset);
         const insetTop = Math.max(controlInset, rect.top - hostRect.top + controlInset);
@@ -1986,6 +1986,8 @@
       overlayHost.appendChild(button);
     }
     button.style.setProperty("position", "fixed", "important");
+    button.style.removeProperty("transform");
+    button.style.removeProperty("transform-origin");
     button.style.setProperty("contain", "layout style", "important");
     button.style.setProperty("float", "none", "important");
     button.style.setProperty("clear", "none", "important");
@@ -2084,7 +2086,7 @@
     pendingControls = new Set();
 
     controls.forEach((button, image) => {
-      if (!full && !pending.has(button) && !needsViewportLayout(image)) {
+      if (!full && !pending.has(button) && !needsViewportLayout(button)) {
         return;
       }
       if (!document.documentElement.contains(image) && button.dataset.busy !== "1") {
@@ -2103,16 +2105,8 @@
     });
   }
 
-  // Media under body/html cannot be anchored inside a tile and still needs
-  // viewport math while scrolling.
-  function needsViewportLayout(image) {
-    const parent = image?.parentElement;
-    const rect = image?.getBoundingClientRect?.();
-    return isTikTokPage || !parent
-      || parent === document.body
-      || parent === document.documentElement
-      || Boolean(containingDialog(image))
-      || (rect ? isTallInstagramOverlay(image, rect) : false);
+  function needsViewportLayout(button) {
+    return button.style.position === "fixed";
   }
 
   function scheduleLayout(force = false) {
@@ -2137,8 +2131,8 @@
       scrollTimer = 0;
       dialogsCache = null;
       controls.forEach((button, image) => {
-        if (needsViewportLayout(image)) {
-          positionControl(button, image, false);
+        if (needsViewportLayout(button)) {
+          positionControl(button, image, isCoveredBySiblingMedia(image));
         }
       });
     }, 120);
@@ -2287,7 +2281,7 @@
     document.removeEventListener(teardownEvent, teardown);
     document.removeEventListener("blob-viewer-debug", handleDebugRequest);
     document.removeEventListener("keydown", handleKeydown, true);
-    window.removeEventListener("scroll", handleScrollLayout);
+    window.removeEventListener("scroll", handleScrollLayout, true);
     if (isTikTokPage) tiktokMediaEvents.forEach(type => document.removeEventListener(type, handleTikTokMediaEvent, true));
     window.removeEventListener("resize", scheduleLayoutForce);
   }
@@ -2296,7 +2290,7 @@
   browser.runtime.onMessage.addListener(handleMessage);
   document.addEventListener(teardownEvent, teardown);
   document.addEventListener("keydown", handleKeydown, true);
-  window.addEventListener("scroll", handleScrollLayout, { passive: true });
+  window.addEventListener("scroll", handleScrollLayout, { passive: true, capture: true });
   window.addEventListener("resize", scheduleLayoutForce, { passive: true });
 
   if (isTikTokPage) tiktokMediaEvents.forEach(type => document.addEventListener(type, handleTikTokMediaEvent, true));
