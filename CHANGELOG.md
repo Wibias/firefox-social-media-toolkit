@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.11.5 (release candidate)
+
+- Keep existing Media Viewer script registrations when settings cannot be read, and restore missing registrations on the next successful sync.
+- Keep viewer buttons out of host-page layouts so absolutely positioned images such as WordPress plugin icons do not move. The buttons still follow their media during scrolling.
+
 ## 2.11.4 (release candidate)
 
 - Fix viewer overlay controls briefly shifting plugin icons and other flex/grid content sideways before positioning. The control is now out of flow from creation, is forced to a fixed 23 px box with zero margin and layout containment, and is positioned before it is moved into a media host.

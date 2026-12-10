@@ -25,11 +25,11 @@ test('combined backgrounds coexist, registrations stay domain-scoped, cookie loo
   const event=()=>({addListener(){}});
   const browser={
     runtime:{getURL:p=>'moz-extension://test/'+p,onMessage:{addListener:cb=>listeners.push(cb)},onInstalled:event(),onStartup:event()},
-    storage:{local:{get:async k=>k==='enabledSites'?{enabledSites}:{},set:async()=>{}},sync:{get:async()=>({})},onChanged:event()},
+    storage:{local:{get:async k=>k==='enabledSites'||k.includes('enabledSites')?{enabledSites}:{},set:async()=>{}},sync:{get:async()=>({})},onChanged:event()},
     action:{setBadgeText:async()=>{},setBadgeBackgroundColor:async()=>{}},alarms:{clear:async()=>true,onAlarm:event()},
     tabs:{onRemoved:event(),create:async opts=>{created.push(opts);return {id:42}}},
     cookies:{get:async f=>{cookies.push(f);return {name:'tt_csrf_token',value:'token',domain:'.tiktok.com'}}},
-    scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async ({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts){assert.ok(!registry.has(s.id)); registry.set(s.id,s);}}},
+    scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async ({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts){assert.ok(!registry.has(s.id)); registry.set(s.id,s);}},updateContentScripts:async scripts=>{for(const s of scripts)registry.set(s.id,s);}},
     webRequest:{onBeforeSendHeaders:{addListener:fn=>{header=fn}}}
   };
   const ctx=vm.createContext({browser,console,URL,ArrayBuffer,setTimeout,clearTimeout});
@@ -100,4 +100,43 @@ test("gallery lazily navigates within one viewer tab and rejects a different req
   assert.equal((await move).opened,true);
   assert.deepEqual(pulls,[1]);
   assert.equal(views.length,2);
+});
+
+test('viewer reconciliation preserves registrations when settings cannot be read', async () => {
+  let receive, storageError;
+  const event = { addListener() {} };
+  const registry = new Map();
+  const writes = [];
+  const browser = {
+    runtime: { onMessage: { addListener: fn => { receive = fn; } } },
+    tabs: { onRemoved: event },
+    storage: { local: { get: async keys => {
+      if (storageError) throw storageError;
+      const values = { viewerAllSites: true };
+      return Array.isArray(keys) ? values : { [keys]: values[keys] };
+    } }, onChanged: event },
+    scripting: {
+      getRegisteredContentScripts: async () => [...registry.values()],
+      unregisterContentScripts: async ({ ids }) => { writes.push('remove'); ids.forEach(id => registry.delete(id)); },
+      registerContentScripts: async scripts => { writes.push('add'); scripts.forEach(script => registry.set(script.id, script)); },
+      updateContentScripts: async scripts => { writes.push('update'); scripts.forEach(script => registry.set(script.id, script)); }
+    }
+  };
+  const ctx = vm.createContext({ browser, console: { warn() {} } });
+  for (const path of ['media-viewer/lib/site-settings.js', 'media-viewer/background.js']) {
+    vm.runInContext(await read(path), ctx);
+  }
+  const reconcile = () => receive({ type: 'blobViewerSitesChanged' });
+  await reconcile();
+  assert.equal(registry.size, 2);
+  storageError = new Error('settings temporarily unavailable');
+  await reconcile().catch(() => undefined);
+  assert.equal(registry.size, 2, 'a settings read failure must not remove currently registered scripts');
+  storageError = null;
+  writes.length = 0;
+  await reconcile();
+  assert.deepEqual(writes, [], 'unchanged scripts should not be unregistered or rewritten');
+  registry.clear();
+  await reconcile();
+  assert.equal(registry.size, 2, 'reconcile repairs missing registrations');
 });

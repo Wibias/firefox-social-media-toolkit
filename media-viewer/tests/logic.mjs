@@ -290,7 +290,7 @@ test("keeps story controls below the progress and header overlay", () => {
   assert.match(storyInsetSource, /isTallInstagramOverlay\(media, rect\)/);
   assert.match(storyInsetSource, /return controlInset \+ 44;/);
   assert.match(contentSource, /const dialog = containingDialog\(media\);/);
-  assert.match(contentSource, /if \(!isTikTokPage && !dialog && !tallOverlay/);
+  assert.match(contentSource, /if \(isInstagramPage && !dialog && !tallOverlay/);
   assert.match(contentSource, /const overlayHost = isTikTokPage \? document.documentElement : \(dialog/);
   assert.match(contentSource, /highestFixedAncestor\(media\)/);
   assert.match(contentStyles, /pointer-events: auto !important/);
