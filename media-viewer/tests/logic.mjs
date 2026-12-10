@@ -296,6 +296,17 @@ test("keeps story controls below the progress and header overlay", () => {
   assert.match(contentStyles, /pointer-events: auto !important/);
 });
 
+test("viewer controls are out of flow until positioned", () => {
+  const controlCss = contentStyles.slice(0, contentStyles.indexOf(".blob-image-viewer__arrow"));
+  assert.match(controlCss, /contain: layout style !important;/);
+  assert.match(controlCss, /float: none !important;/);
+  assert.match(controlCss, /inline-size: 23px !important;/);
+  assert.match(controlCss, /margin: 0 !important;/);
+  assert.match(contentStyles, /inline-size: 72px !important;/);
+  assert.match(contentStyles, /inline-size: auto !important;/);
+  assert.match(contentSource, /button\.style\.setProperty\("position", "fixed", "important"\);/);
+});
+
 test("times out a hung operation", async () => {
   await assert.rejects(
     utils.withTimeout(new Promise(() => {}), 5),

@@ -1531,6 +1531,12 @@
     button.style.setProperty("position", "fixed", "important");
     button.style.setProperty("left", "-9999px", "important");
     button.style.setProperty("top", "-9999px", "important");
+    button.style.setProperty("contain", "layout style", "important");
+    button.style.setProperty("float", "none", "important");
+    button.style.setProperty("clear", "none", "important");
+    button.style.setProperty("margin", "0", "important");
+    button.style.setProperty("inline-size", "23px", "important");
+    button.style.setProperty("block-size", "23px", "important");
     document.documentElement.append(button);
     controls.set(image, button);
     return button;
@@ -1854,6 +1860,13 @@
       if (window.getComputedStyle(host).position === "static") {
         host.style.position = "relative";
       }
+      button.style.setProperty("position", "absolute", "important");
+      button.style.setProperty("contain", "layout style", "important");
+      button.style.setProperty("float", "none", "important");
+      button.style.setProperty("clear", "none", "important");
+      button.style.setProperty("margin", "0", "important");
+      button.style.setProperty("inline-size", "23px", "important");
+      button.style.setProperty("block-size", "23px", "important");
       host.appendChild(button);
     }
 
@@ -1932,8 +1945,14 @@
         const hostRect = host.getBoundingClientRect();
         const insetLeft = Math.max(controlInset, rect.left - hostRect.left + controlInset);
         const insetTop = Math.max(controlInset, rect.top - hostRect.top + controlInset);
-        host.appendChild(button);
         button.style.setProperty("position", "absolute", "important");
+        button.style.setProperty("contain", "layout style", "important");
+        button.style.setProperty("float", "none", "important");
+        button.style.setProperty("clear", "none", "important");
+        button.style.setProperty("margin", "0", "important");
+        button.style.setProperty("inline-size", "23px", "important");
+        button.style.setProperty("block-size", "23px", "important");
+        host.appendChild(button);
         button.style.left = `${insetLeft}px`;
         button.style.top = `${insetTop}px`;
       }
@@ -1959,9 +1978,18 @@
       || (tallOverlay ? highestFixedAncestor(media) : null)
       || document.documentElement);
     if (button.parentElement !== overlayHost) {
+      button.style.setProperty("position", "fixed", "important");
+      button.style.setProperty("contain", "layout style", "important");
+      button.style.setProperty("float", "none", "important");
+      button.style.setProperty("clear", "none", "important");
+      button.style.setProperty("margin", "0", "important");
       overlayHost.appendChild(button);
     }
     button.style.setProperty("position", "fixed", "important");
+    button.style.setProperty("contain", "layout style", "important");
+    button.style.setProperty("float", "none", "important");
+    button.style.setProperty("clear", "none", "important");
+    button.style.setProperty("margin", "0", "important");
     const width = button.dataset.state === "loading"
       ? Math.max(button.offsetWidth || 0, 72)
       : (button.offsetWidth || controlSize);
