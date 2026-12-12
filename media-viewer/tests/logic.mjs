@@ -63,7 +63,6 @@ test("exclusions apply only in all-websites mode and become excludeMatches", () 
   ]);
   assert.equal(sites.isEnabled("example.com", [], true, excluded), false);
   assert.equal(sites.isEnabled("other.example", [], true, excluded), true);
-  // With the global switch off, exclusions are ignored entirely.
   assert.equal(sites.isEnabled("example.com", [], false, excluded), false);
   assert.equal(sites.isEnabled("example.com",
     [{ host: "example.com", includeSubdomains: false }], false, excluded), true);

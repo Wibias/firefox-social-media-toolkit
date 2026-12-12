@@ -162,7 +162,6 @@ test('all-websites exclusions register as excludeMatches and block excluded host
   assert.deepEqual(Array.from(isolated.excludeMatches),['*://example.org/*']);
   const main=registry.get('blob-viewer-main');
   assert.ok(Array.from(main.excludeMatches).includes('*://example.org/*'));
-  // Manual injection into an excluded host is refused even with all-websites on.
   await viewer({type:'blobViewerSitesChanged',tabId:5,inject:true});
   assert.equal(injectedTab,null);
   viewerExcludedSites=[];
