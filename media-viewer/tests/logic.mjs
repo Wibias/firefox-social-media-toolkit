@@ -56,6 +56,51 @@ test("all-websites mode enables every host and registers all http(s) URLs", () =
   assert.deepEqual(sites.ALL_SITES_ORIGINS, ["*://*/*"]);
 });
 
+test("exclusions apply only in all-websites mode and become excludeMatches", () => {
+  const excluded = sites.normalizeSites([
+    { host: "example.com", includeSubdomains: false },
+    { host: "sub.ads.net", includeSubdomains: false }
+  ]);
+  assert.equal(sites.isEnabled("example.com", [], true, excluded), false);
+  assert.equal(sites.isEnabled("other.example", [], true, excluded), true);
+  // With the global switch off, exclusions are ignored entirely.
+  assert.equal(sites.isEnabled("example.com", [], false, excluded), false);
+  assert.equal(sites.isEnabled("example.com",
+    [{ host: "example.com", includeSubdomains: false }], false, excluded), true);
+  assert.deepEqual(sites.contentExcludeMatches(excluded, true), [
+    "*://example.com/*",
+    "*://sub.ads.net/*"
+  ]);
+  assert.deepEqual(sites.contentExcludeMatches(excluded, false), []);
+});
+
+test("subdomain exclusions cover their subdomains but not sibling domains", () => {
+  const excluded = sites.upsertSite([], "ads.example.com", true);
+  assert.equal(sites.isExcluded("www.ads.example.com", excluded), true);
+  assert.equal(sites.isExcluded("ads.example.com", excluded), true);
+  assert.equal(sites.isExcluded("example.com", excluded), false);
+  assert.equal(sites.isExcluded("notads.example.com", excluded), false);
+  assert.deepEqual(sites.contentExcludeMatches(excluded, true).sort(), [
+    "*://*.ads.example.com/*",
+    "*://ads.example.com/*"
+  ]);
+});
+
+test("migration round-trips exclusions and rejects malformed ones", () => {
+  const parsed = sites.parseMigration(JSON.stringify({
+    enabledSites: [{ host: "example.org", includeSubdomains: false }],
+    excludedSites: [{ host: "www.ads.example.org", includeSubdomains: true }],
+    allSites: true
+  }));
+  assert.deepEqual(parsed.excludedSites, [{ host: "ads.example.org", includeSubdomains: true }]);
+  assert.equal(parsed.allSites, true);
+  assert.throws(() => sites.parseMigration(JSON.stringify({
+    enabledSites: [],
+    excludedSites: [{ host: "*", includeSubdomains: false }]
+  })), /Invalid domain/);
+  assert.throws(() => sites.parseMigration('{"enabledSites":[],"excludedSites":"ads.example.org"}'));
+});
+
 test("resolves relative src images and prefers explicit full-size variants", () => {
   const fakeImage = (attributes, extra = {}) => ({
     baseURI: "https://example.org/aktuelles/",

@@ -102,6 +102,7 @@ test("gallery lazily navigates within one viewer tab and rejects a different req
   assert.equal(views.length,2);
 });
 
+
 test('viewer reconciliation preserves registrations when settings cannot be read', async () => {
   let receive, storageError;
   const event = { addListener() {} };
@@ -139,4 +140,33 @@ test('viewer reconciliation preserves registrations when settings cannot be read
   registry.clear();
   await reconcile();
   assert.equal(registry.size, 2, 'reconcile repairs missing registrations');
+});
+
+test('all-websites exclusions register as excludeMatches and block excluded hosts', async () => {
+  const listeners=[], registry=new Map();
+  let viewerAllSites=true, viewerExcludedSites=[{host:'example.org',includeSubdomains:false}];
+  let injectedTab=null;
+  const event=()=>({addListener(){}});
+  const browser={
+    runtime:{getURL:p=>'moz-extension://test/'+p,onMessage:{addListener:cb=>listeners.push(cb)},onInstalled:event(),onStartup:event()},
+    storage:{local:{get:async k=>{const keys=Array.isArray(k)?k:[k];const out={};if(keys.includes('viewerAllSites'))out.viewerAllSites=viewerAllSites;if(keys.includes('viewerExcludedSites'))out.viewerExcludedSites=viewerExcludedSites;return out;},set:async()=>{}},sync:{get:async()=>({})},onChanged:event()},
+    tabs:{onRemoved:event(),get:async id=>({id,url:'https://example.org/page'}),create:async()=>({id:7})},
+    scripting:{getRegisteredContentScripts:async()=>[...registry.values()],unregisterContentScripts:async ({ids})=>{for(const id of ids)registry.delete(id)},registerContentScripts:async scripts=>{for(const s of scripts){assert.ok(!registry.has(s.id)); registry.set(s.id,s);}},updateContentScripts:async scripts=>{for(const s of scripts)registry.set(s.id,s);},executeScript:async()=>{injectedTab=true;},insertCSS:async()=>{}}
+  };
+  const ctx=vm.createContext({browser,console,URL,ArrayBuffer,setTimeout,clearTimeout});
+  for(const file of ['media-viewer/lib/site-settings.js','media-viewer/background.js'])vm.runInContext(await read(file),ctx,{filename:file});
+  const viewer=listeners.at(-1);
+  await viewer({type:'blobViewerSitesChanged'});
+  const isolated=registry.get('blob-viewer-isolated');
+  assert.deepEqual(Array.from(isolated.matches),['*://*/*']);
+  assert.deepEqual(Array.from(isolated.excludeMatches),['*://example.org/*']);
+  const main=registry.get('blob-viewer-main');
+  assert.ok(Array.from(main.excludeMatches).includes('*://example.org/*'));
+  // Manual injection into an excluded host is refused even with all-websites on.
+  await viewer({type:'blobViewerSitesChanged',tabId:5,inject:true});
+  assert.equal(injectedTab,null);
+  viewerExcludedSites=[];
+  await viewer({type:'blobViewerSitesChanged',tabId:5,inject:true});
+  assert.equal(injectedTab,true);
+
 });

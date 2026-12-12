@@ -426,7 +426,8 @@ async function downloadTikTokRendition(message, sender) {
   const tabId = sender?.tab?.id, host = webHost(sender?.url);
   const url = tiktokDownloadUrl(message.url);
   if (!url || !Number.isInteger(tabId) || sender.frameId !== 0 || !isTikTokHost(host) ||
-      webHost(sender.tab.url) !== host || !BlobViewerSites.isEnabled(host, await loadEnabledSites())) {
+      webHost(sender.tab.url) !== host ||
+      !BlobViewerSites.isEnabled(host, await loadEnabledSites(), await loadAllSites(), await loadExcludedSites())) {
     return {ok:false, reason:"background request not permitted"};
   }
   if (!await browser.permissions.contains({origins:[url.origin + "/*"]})) return {ok:false,reason:"CDN host permission unavailable"};
@@ -546,7 +547,7 @@ async function ensureTikTokBridge(sender) {
   const allSites = await loadAllSites();
   if (!isTikTokHost(host) || sender?.frameId !== 0 || !Number.isInteger(sender?.tab?.id) ||
       webHost(sender.tab.url) !== host ||
-      !BlobViewerSites.isEnabled(host, await loadEnabledSites(), allSites)) {
+      !BlobViewerSites.isEnabled(host, await loadEnabledSites(), allSites, await loadExcludedSites())) {
     throw new Error("Viewer bridge is not enabled for this document");
   }
   // Use the extension scripting API instead of relying on page CSP allowing blob scripts.
@@ -580,6 +581,15 @@ async function loadAllSites() {
   }
 }
 
+async function loadExcludedSites() {
+  try {
+    const stored = await browser.storage.local.get(BlobViewerSites.EXCLUDED_SITES_KEY);
+    return BlobViewerSites.normalizeSites(stored[BlobViewerSites.EXCLUDED_SITES_KEY]);
+  } catch {
+    return [];
+  }
+}
+
 let registrationQueue = Promise.resolve();
 function syncRegisteredScripts() {
   const next = registrationQueue.then(applyRegisteredScripts);
@@ -592,11 +602,13 @@ async function applyRegisteredScripts() {
   if (!scripting?.registerContentScripts) return;
 
   const stored = await browser.storage.local.get([
-    BlobViewerSites.ALL_SITES_KEY, BlobViewerSites.STORAGE_KEY, TIKTOK_EARLY_KEY
+    BlobViewerSites.ALL_SITES_KEY, BlobViewerSites.STORAGE_KEY,
+    BlobViewerSites.EXCLUDED_SITES_KEY, TIKTOK_EARLY_KEY
   ]);
   const allSites = stored[BlobViewerSites.ALL_SITES_KEY] === true;
   const early = stored[TIKTOK_EARLY_KEY] === true;
   const sites = BlobViewerSites.normalizeSites(stored[BlobViewerSites.STORAGE_KEY]);
+  const excludedSites = BlobViewerSites.normalizeSites(stored[BlobViewerSites.EXCLUDED_SITES_KEY]);
   if (allSites && !sites.some(site =>
     site.host === "instagram.com" || site.host.endsWith(".instagram.com"))) {
     sites.push({ host: "instagram.com", includeSubdomains: true });
@@ -609,12 +621,13 @@ async function applyRegisteredScripts() {
     if (existing.length) await scripting.unregisterContentScripts({ ids: existing.map(script => script.id) });
     return;
   }
-
+  const excludeMatches = BlobViewerSites.contentExcludeMatches(excludedSites, allSites);
   const mainMatches = early ? matches : matches.filter(pattern => !isTikTokPattern(pattern));
   const scripts = [
     {
       id: ISOLATED_SCRIPT_ID,
       matches,
+      ...(excludeMatches.length ? { excludeMatches } : {}),
       js: [
         "media-viewer/lib/site-settings.js",
         "media-viewer/lib/blob-image-utils.js",
@@ -631,7 +644,10 @@ async function applyRegisteredScripts() {
   if (mainMatches.length) scripts.push({
       id: MAIN_SCRIPT_ID,
       matches: mainMatches,
-      excludeMatches: early ? [] : TIKTOK_PATTERNS,
+      excludeMatches: [
+        ...(early ? [] : TIKTOK_PATTERNS),
+        ...excludeMatches
+      ],
       js: early ? earlyBridgeFiles : mainBridgeFiles,
       runAt: "document_start",
       world: "MAIN",
@@ -661,7 +677,7 @@ async function injectIntoTab(tabId) {
   try {
     const tab = await browser.tabs.get(tabId);
     const host = webHost(tab.url);
-    if (!host || !BlobViewerSites.isEnabled(host, await loadEnabledSites(), await loadAllSites())) return;
+    if (!host || !BlobViewerSites.isEnabled(host, await loadEnabledSites(), await loadAllSites(), await loadExcludedSites())) return;
     const early = await tiktokEarlyTracing();
     if (!isTikTokHost(host) || early) {
       await browser.scripting.executeScript({ target: { tabId }, files: early ? earlyBridgeFiles : mainBridgeFiles, world: "MAIN" });
@@ -701,7 +717,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 });
 
 browser.storage?.onChanged?.addListener?.((changes, area) => {
-  if (area === "local" && (changes[BlobViewerSites.STORAGE_KEY] || changes[BlobViewerSites.ALL_SITES_KEY] || changes[TIKTOK_EARLY_KEY])) {
+  if (area === "local" && (changes[BlobViewerSites.STORAGE_KEY] || changes[BlobViewerSites.ALL_SITES_KEY] || changes[BlobViewerSites.EXCLUDED_SITES_KEY] || changes[TIKTOK_EARLY_KEY])) {
     void syncRegisteredScripts().catch(() => undefined);
   }
 });

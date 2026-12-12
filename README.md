@@ -35,7 +35,7 @@ In **Media Viewer → Import / export settings**, paste the JSON, select **Impor
 
 ### Media Viewer controls
 
-Enable the current domain (or explicitly allow **All websites**), then use the in-page **↗** control or **Open all in new tabs** from the viewer popup. `Alt+Shift+I` opens the first detected item. Zoom with the mouse wheel or +/−; double-click toggles fit and 100%. In the viewer, `0` or `R` resets zoom, and the arrow keys seek five seconds in video. Not every media source is available at its original resolution.
+Enable the current domain (or explicitly allow **All websites**), then use the in-page **↗** control or **Open all in new tabs** from the viewer popup. With **All websites** on, turn a single site off to exclude just that domain; with it off, enable domains individually, and the lists can be managed with **Remove** / **Include**. `Alt+Shift+I` opens the first detected item. Zoom with the mouse wheel or +/−; double-click toggles fit and 100%. In the viewer, `0` or `R` resets zoom, and the arrow keys seek five seconds in video. Not every media source is available at its original resolution.
 
 ## Permissions and privacy
 
