@@ -99,7 +99,19 @@
     if (area !== "local") return;
     if (changes[debugStorageKey]) extractDebug = changes[debugStorageKey].newValue === true;
     const sites = globalThis.BlobViewerSites;
-    if (sites && changes[sites.STORAGE_KEY] && !sites.isEnabled(location.hostname, changes[sites.STORAGE_KEY].newValue)) teardown();
+    if (!sites) return;
+    const relevant = changes[sites.STORAGE_KEY] || changes[sites.ALL_SITES_KEY] || changes[sites.EXCLUDED_SITES_KEY];
+    if (!relevant) return;
+    void browser.storage.local.get([
+      sites.STORAGE_KEY, sites.ALL_SITES_KEY, sites.EXCLUDED_SITES_KEY
+    ]).then((stored) => {
+      if (!destroyed && !sites.isEnabled(
+        location.hostname,
+        stored[sites.STORAGE_KEY],
+        stored[sites.ALL_SITES_KEY] === true,
+        stored[sites.EXCLUDED_SITES_KEY]
+      )) teardown();
+    }).catch(() => undefined);
   }
   browser.storage?.onChanged?.addListener?.(handleStorageChange);
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.11.6 (release candidate)
+
+- Media Viewer: with “All websites” on, an individual site can now be turned off to exclude just that domain. The per-site switch stays active in both modes, exclusions are listed separately and can be included again, and settings import/export carries the exclusion list.
+
 ## 2.11.5 (release candidate)
 
 - Keep existing Media Viewer script registrations when settings cannot be read, and restore missing registrations on the next successful sync.

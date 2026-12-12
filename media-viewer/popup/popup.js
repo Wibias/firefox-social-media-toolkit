@@ -13,6 +13,8 @@
   const subdomainsInput = document.querySelector("#include-subdomains");
   const enabledListEl = document.querySelector("#enabled-list");
   const enabledListWrap = document.querySelector("#enabled-list-wrap");
+  const excludedListEl = document.querySelector("#excluded-list");
+  const excludedListWrap = document.querySelector("#excluded-list-wrap");
   const extractDebugInput = document.querySelector("#extract-debug");
   const tiktokEarlyInput = document.querySelector("#tiktok-early-tracing");
   const TIKTOK_EARLY_KEY = "viewerTikTokEarlyTracing";
@@ -21,6 +23,7 @@
   let activeTab = null;
   let scanInFlight = false;
   let sites = [];
+  let excludedSites = [];
   let extractDebug = false;
   let allSites = false;
   let uiBusy = false;
@@ -43,10 +46,11 @@
 
   async function loadSites() {
     const stored = await browser.storage.local.get([
-      sitesApi.STORAGE_KEY,
+      sitesApi.STORAGE_KEY, sitesApi.EXCLUDED_SITES_KEY,
       sitesApi.DEBUG_STORAGE_KEY, sitesApi.ALL_SITES_KEY, TIKTOK_EARLY_KEY
     ]);
     sites = sitesApi.normalizeSites(stored[sitesApi.STORAGE_KEY]);
+    excludedSites = sitesApi.normalizeSites(stored[sitesApi.EXCLUDED_SITES_KEY]);
     extractDebug = stored[sitesApi.DEBUG_STORAGE_KEY] === true;
     allSites = stored[sitesApi.ALL_SITES_KEY] === true;
     allSitesInput.checked = allSites;
@@ -64,15 +68,46 @@
     }).catch(() => undefined);
   }
 
+  async function saveExcludedSites(next) {
+    excludedSites = sitesApi.normalizeSites(next);
+    await browser.storage.local.set({ [sitesApi.EXCLUDED_SITES_KEY]: excludedSites });
+    await browser.runtime.sendMessage({
+      type: "blobViewerSitesChanged",
+      tabId: activeTab?.id ?? null,
+      inject: false
+    }).catch(() => undefined);
+  }
+
+  function renderSiteList(listEl, wrapEl, list, removeLabel, onRemove) {
+    listEl.innerHTML = "";
+    wrapEl.hidden = list.length === 0;
+    for (const site of list) {
+      const item = document.createElement("li");
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = site.includeSubdomains ? `${site.host} + subdomains` : site.host;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "remove-site";
+      removeBtn.textContent = removeLabel;
+      removeBtn.addEventListener("click", () => {
+        void onRemove(site);
+      });
+      item.append(meta, removeBtn);
+      listEl.append(item);
+    }
+  }
+
   function renderSites() {
     const host = pageHost(activeTab);
-    const enabled = host ? sitesApi.isEnabled(host, sites, allSites) : false;
+    const excluded = host ? sitesApi.isExcluded(host, excludedSites) : false;
+    const enabled = host ? sitesApi.isEnabled(host, sites, allSites, excludedSites) : false;
     const matching = host ? sitesApi.matchingSites(host, sites) : [];
     const includeSubs = matching.some((site) => site.includeSubdomains)
       || Boolean(subdomainsInput.checked && !enabled);
 
     siteHostEl.textContent = host || "This page cannot be enabled";
-    enabledInput.disabled = uiBusy || !host || allSites;
+    enabledInput.disabled = uiBusy || !host;
     enabledInput.checked = enabled;
     subdomainsInput.disabled = uiBusy || !host || allSites || !sitesApi.canIncludeSubdomains(host);
     if (!subdomainsInput.disabled) {
@@ -82,7 +117,9 @@
     }
 
     siteNoteEl.textContent = allSites
-      ? "On for all websites. Turn the global switch off to manage domains individually."
+      ? (excluded
+        ? `Off for ${host} by exclusion, even though “All websites” is on. Turn this site back on to include it again.`
+        : "On for all websites. Turn this site off to exclude just this domain.")
       : !host
       ? "Open an http(s) page to turn the viewer on for that domain."
       : enabled
@@ -91,23 +128,10 @@
           : `On for ${host} only.`)
         : "Off on this domain. Enable it to inject the viewer.";
 
-    enabledListEl.innerHTML = "";
-    enabledListWrap.hidden = sites.length === 0;
-    for (const site of sites) {
-      const item = document.createElement("li");
-      const meta = document.createElement("span");
-      meta.className = "meta";
-      meta.textContent = site.includeSubdomains ? `${site.host} + subdomains` : site.host;
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "remove-site";
-      removeBtn.textContent = "Remove";
-      removeBtn.addEventListener("click", () => {
-        void removeSite(site.host);
-      });
-      item.append(meta, removeBtn);
-      enabledListEl.append(item);
-    }
+    renderSiteList(enabledListEl, enabledListWrap, sites, "Remove",
+      (site) => removeSite(site.host));
+    renderSiteList(excludedListEl, excludedListWrap, excludedSites, "Include",
+      (site) => includeExcludedSite(site.host));
   }
 
   async function requestOrigins(host, includeSubdomains) {
@@ -126,6 +150,12 @@
     uiBusy = true;
     renderSites();
     try {
+      if (allSites) {
+        // Including a domain again only drops its exclusion; the global
+        // switch already covers it, so no per-domain permission is needed.
+        await saveExcludedSites(sitesApi.removeMatching(excludedSites, host));
+        return;
+      }
       const granted = await requestOrigins(host, includeSubdomains);
       if (!granted) {
         return;
@@ -145,6 +175,10 @@
     uiBusy = true;
     renderSites();
     try {
+      if (allSites) {
+        await saveExcludedSites(sitesApi.upsertSite(excludedSites, host, false));
+        return;
+      }
       await saveSites(sitesApi.removeMatching(sites, host), false);
     } finally {
       uiBusy = false;
@@ -160,6 +194,18 @@
     } finally {
       uiBusy = false;
       renderSites();
+    }
+  }
+
+  async function includeExcludedSite(host) {
+    uiBusy = true;
+    renderSites();
+    try {
+      await saveExcludedSites(sitesApi.removeMatching(excludedSites, host));
+    } finally {
+      uiBusy = false;
+      renderSites();
+      void scanPage();
     }
   }
 
@@ -185,7 +231,7 @@
         return;
       }
 
-      if (!sitesApi.isEnabled(host, sites, allSites)) {
+      if (!sitesApi.isEnabled(host, sites, allSites, excludedSites)) {
         setSummary("Viewer is off for this domain.");
         return;
       }
@@ -329,7 +375,7 @@
   const migrationStatus = document.querySelector("#migration-status");
   document.querySelector("#migration-export").addEventListener("click", async () => {
     await loadSites();
-    migrationText.value = JSON.stringify({ enabledSites: sites, extractDebug, allSites }, null, 2);
+    migrationText.value = JSON.stringify({ enabledSites: sites, excludedSites, extractDebug, allSites }, null, 2);
     migrationStatus.textContent = "Settings ready to copy.";
   });
   document.querySelector("#migration-import").addEventListener("click", async (event) => {
@@ -349,10 +395,16 @@
       }
       await loadSites();
       const next = sitesApi.normalizeSites([...sites, ...data.enabledSites]);
+      const nextExcluded = sitesApi.normalizeSites([
+        ...excludedSites,
+        ...data.excludedSites
+      ].filter((site) => !next.some((enabled) => sitesApi.hostMatches(site.host, enabled))));
       await browser.storage.local.set({ [sitesApi.ALL_SITES_KEY]: data.allSites === true });
       allSites = data.allSites === true;
       allSitesInput.checked = allSites;
+      excludedSites = nextExcluded;
       await saveSites(next, sitesApi.isEnabled(pageHost(activeTab), next, allSites));
+      await browser.storage.local.set({ [sitesApi.EXCLUDED_SITES_KEY]: excludedSites });
       if (typeof data.extractDebug === "boolean") {
         await browser.storage.local.set({ [sitesApi.DEBUG_STORAGE_KEY]: data.extractDebug });
         extractDebug = data.extractDebug;

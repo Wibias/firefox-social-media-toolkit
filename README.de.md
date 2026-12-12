@@ -33,7 +33,7 @@ Unter **Media Viewer → Import / export settings** das JSON einfügen, **Import
 
 ### Media Viewer bedienen
 
-Aktiviere die aktuelle Domain oder ausdrücklich **All websites**. Öffne Medien über **↗** neben einem Fund oder gesammelt mit **Open all in new tabs** im Viewer-Popup. `Alt+Shift+I` öffnet den ersten Fund. Zoome mit Mausrad oder +/−. Ein Doppelklick wechselt zwischen Einpassen und 100 %. `0` oder `R` setzt den Zoom zurück, die Pfeiltasten springen im Video fünf Sekunden. Nicht jede Quelle ist in Originalauflösung verfügbar.
+Aktiviere die aktuelle Domain oder ausdrücklich **All websites**. Öffne Medien über **↗** neben einem Fund oder gesammelt mit **Open all in new tabs** im Viewer-Popup. Ist **All websites** an, schalte eine einzelne Seite über **This site** aus, um nur diese Domain auszuschließen; ist es aus, aktiviere Domains einzeln, und die Listen lassen sich mit **Remove** / **Include** verwalten. `Alt+Shift+I` öffnet den ersten Fund. Zoome mit Mausrad oder +/−. Ein Doppelklick wechselt zwischen Einpassen und 100 %. `0` oder `R` setzt den Zoom zurück, die Pfeiltasten springen im Video fünf Sekunden. Nicht jede Quelle ist in Originalauflösung verfügbar.
 
 ## Reproduzierbarer XPI-Build
 
