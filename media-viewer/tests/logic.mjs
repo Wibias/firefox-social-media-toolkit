@@ -340,6 +340,11 @@ test("keeps story controls below the progress and header overlay", () => {
   assert.match(contentStyles, /pointer-events: auto !important/);
 });
 
+test("viewer controls hide while their media top is scrolled out", () => {
+  assert.match(contentSource, /rect\.top >= 0/);
+  assert.match(contentSource, /rect\.left >= 0/);
+});
+
 test("viewer controls are out of flow until positioned", () => {
   const controlCss = contentStyles.slice(0, contentStyles.indexOf(".blob-image-viewer__arrow"));
   assert.match(controlCss, /contain: layout style !important;/);
@@ -1703,3 +1708,4 @@ test("identifies a reel whose poster is a CSS background image", async () => {
   assert.equal(response.message.ok, true, response.message.error || "extraction failed");
   assert.deepEqual(fetchCalls, ["https://cdn.example/poster-video.mp4"]);
 });
+

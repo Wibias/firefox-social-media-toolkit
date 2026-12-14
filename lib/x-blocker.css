@@ -26,6 +26,12 @@ article [data-smb-x-btn]:hover {
   background: rgba(29, 155, 240, 0.24);
 }
 
+article .smb-x-avatar-link {
+  position: relative !important;
+  z-index: 1 !important;
+  display: inline-block !important;
+}
+
 article [data-smb-x-btn].smb-x-added {
   border-color: rgba(37, 211, 102, 0.7);
   background: rgba(37, 211, 102, 0.14);

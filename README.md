@@ -7,9 +7,10 @@ A Firefox extension for social-media moderation, media sorting and viewing.
 
 ## Features
 
-- Instagram: moderation queue, comment controls, profile media sorting by date and available engagement metadata, and loading additional posts.
+- Instagram: moderation queue, comment controls, profile media sorting by date and available engagement metadata, loading additional posts, and optional automatic collection of visible likers while scrolling.
 - X and Twitch: account-blocking queues.
 - TikTok: account-blocking queue and an optional auto-liker, disabled by default.
+- Instagram, X and TikTok: optional local comment screening that only flags comments with possible insults, threats, hate speech or spam. It never blocks or reports automatically and can be turned off in the popup.
 - Media Viewer: inspect supported images and videos on explicitly enabled sites; optional all-websites mode.
 - Shared popup, settings migration and user-controlled cancellation.
 
@@ -39,7 +40,7 @@ Enable the current domain (or explicitly allow **All websites**), then use the i
 
 ## Permissions and privacy
 
-The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Platform integrations use authenticated requests, covered by the manifest data declaration. Auto-liker preferences are local unless the optional technical-and-interaction data permission is granted for Firefox Sync. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
+The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Platform integrations use authenticated requests, covered by the manifest data declaration. Auto-liker preferences are stored locally and are not synchronized. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
 
 ## Testing
 

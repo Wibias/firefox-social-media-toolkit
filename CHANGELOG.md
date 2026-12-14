@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.12.0 (release candidate)
+
+- Add optional local comment screening for Instagram, X and TikTok. When enabled in the popup, comments that look like insults, threats, hate speech or spam get a visible flag. The flag is only a hint for review. Nothing is blocked or reported automatically, no comment text is sent to a server, and custom words are stored locally.
+- Add optional Instagram likes collection. When enabled in the popup, likers seen while opening and scrolling a comment likes dialog are added to the local block list and marked. Blocking still starts only from the existing start button. Manual plus buttons in comments and likes rows stay available.
+- Keep Instagram comment and likes badges inside their own rows with row-local positioning. They scroll and clip with the native list, hide behind an open likes dialog and outside the visible window or dialog, and no longer shift or break a second likes counter.
+- Keep X plus badges in normal tweet rows while keeping avatar-only notification rows clickable. A badge that would cover a profile link in an avatar-only row is removed there.
+- Keep Media Viewer buttons on their media on X. They stay hidden until placed on visible media and disappear while their media is partly scrolled under the fixed page header, instead of showing through other UI.
+- Fix the Instagram content-script probe so the popup no longer starts a repair on every open. The automatic repair attempt is remembered per platform and cleared once the platform answers again.
+
 ## 2.11.6 (release candidate)
 
 - Media Viewer: with “All websites” on, an individual site can now be turned off to exclude just that domain. The per-site switch stays active in both modes, exclusions are listed separately and can be included again, and settings import/export carries the exclusion list.

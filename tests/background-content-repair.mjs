@@ -68,7 +68,7 @@ async function testBackgroundInjectsInstagramScriptsAtExtensionRoot() {
   const outcome = await getListener()({ type: "repair-content-scripts", platform: "instagram" });
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { injected: 1, errors: [] });
   assert.equal(injected[0].target.tabId, 11);
-  assert.deepEqual(Array.from(injected[0].files), ["content/blocker.js", "lib/grid-sort.js", "content/media-sorter.js"]);
+  assert.deepEqual(Array.from(injected[0].files), ["lib/comment-moderation.js", "content/blocker.js", "lib/grid-sort.js", "content/media-sorter.js"]);
   assert.deepEqual(Array.from(injected[1].files), ["content/ig-manual-block.js"]);
 }
 
@@ -125,8 +125,29 @@ async function testBackgroundProbesRenderedContentScriptMarker() {
   assert.equal(outcome.diagnostics[0].buttons, 3);
 }
 
+async function testBackgroundProbeCountsCommentBadgesWithoutProcessedAncestor() {
+  const { browser, getListener } = baseBrowser({
+    scripting: {
+      executeScript: async ({ func, args }) => {
+        assert.equal(typeof func, "function");
+        assert.deepEqual(Array.from(args), ["instagram"]);
+        const source = func.toString();
+        assert.match(source, /igbb-comment-floating/, "probe counts the row-local comment badges");
+        assert.doesNotMatch(source, /data-igbb-processed/, "probe must not require the removed processed ancestor");
+        return [{ result: { ready: "73", sorterReady: true, buttons: 6, comments: 24 } }];
+      },
+    },
+  });
+  loadBackground(browser);
+  const outcome = await getListener()({ type: "probe-content-scripts", platform: "instagram" });
+  assert.equal(outcome.supported, true);
+  assert.equal(outcome.responsive, 1, "ready plus sorter plus comment badges counts as responsive");
+  assert.equal(outcome.diagnostics[0].buttons, 6);
+}
+
 await testBackgroundInjectsInstagramScriptsAtExtensionRoot();
 await testBackgroundReportsInjectionError();
 await testBackgroundDoesNotUseRemovedTabsExecuteScript();
 await testBackgroundProbesRenderedContentScriptMarker();
+await testBackgroundProbeCountsCommentBadgesWithoutProcessedAncestor();
 console.log("Background content repair regression: PASS");

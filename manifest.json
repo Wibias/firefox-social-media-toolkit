@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Social Media Toolkit",
-  "version": "2.11.6",
+  "version": "2.12.0",
   "description": "Instagram, X, TikTok und Twitch: Moderation, Media Sorter, Auto-Liker und optionaler Media Viewer für Websites.",
   "permissions": [
     "storage",
@@ -68,6 +68,7 @@
         "*://instagram.com/*"
       ],
       "js": [
+        "lib/comment-moderation.js",
         "content/blocker.js",
         "content/ig-manual-block.js",
         "lib/grid-sort.js",
@@ -75,6 +76,7 @@
         "content/media-sorter.js"
       ],
       "css": [
+        "lib/comment-moderation.css",
         "lib/comments.css",
         "content/media-sorter.css"
       ],
@@ -86,9 +88,11 @@
         "*://*.twitter.com/*"
       ],
       "js": [
+        "lib/comment-moderation.js",
         "content/x-blocker.js"
       ],
       "css": [
+        "lib/comment-moderation.css",
         "lib/x-blocker.css"
       ],
       "run_at": "document_idle"
@@ -102,9 +106,11 @@
         "content/tiktok-block-core.js",
         "content/tiktok-bridge.js",
         "content/tiktok-liker.js",
+        "lib/comment-moderation.js",
         "content/tiktok-blocker.js"
       ],
       "css": [
+        "lib/comment-moderation.css",
         "lib/tiktok-comments.css"
       ],
       "run_at": "document_idle"
@@ -147,9 +153,6 @@
           "websiteActivity",
           "browsingActivity",
           "personallyIdentifyingInfo"
-        ],
-        "optional": [
-          "technicalAndInteraction"
         ]
       }
     }

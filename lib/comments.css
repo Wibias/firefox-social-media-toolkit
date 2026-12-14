@@ -55,6 +55,48 @@
 .igbb-likes-row-anchor {
   position: relative !important;
 }
+.igbb-likes-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483646 !important;
+  pointer-events: none !important;
+}
+.igbb-likes-layer .igbb-add-btn {
+  position: fixed !important;
+  pointer-events: auto !important;
+}
+.igbb-badge-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483646 !important;
+  pointer-events: none !important;
+}
+.igbb-badge-layer .igbb-add-btn,
+.igbb-badge-layer-btn {
+  position: fixed !important;
+  pointer-events: auto !important;
+}
+.igbb-badge-layer .igbb-comment-floating,
+.igbb-badge-layer .igbb-likes-floating {
+  position: fixed !important;
+}
+.igbb-comment-badge-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483646 !important;
+  pointer-events: none !important;
+}
+.igbb-comment-badge-layer .igbb-add-btn {
+  position: fixed !important;
+  pointer-events: auto !important;
+}
+.igbb-likes-click-pass-through .igbb-add-btn {
+  pointer-events: none !important;
+}
+.igbb-likes-click-pass-through:hover .igbb-add-btn,
+.igbb-likes-click-pass-through:focus-within .igbb-add-btn {
+  pointer-events: auto !important;
+}
 .igbb-add-btn.igbb-likes-floating {
   position: absolute !important;
   transform: none !important;
@@ -63,6 +105,9 @@
 }
 
 .igbb-add-btn.igbb-likes-floating[hidden] {
+  display: none !important;
+}
+.igbb-add-btn.igbb-likes-floating.igbb-outside-dialog {
   display: none !important;
 }
 
@@ -87,5 +132,11 @@
   margin: 0 !important;
 }
 .igbb-add-btn.igbb-comment-floating[hidden] {
+  display: none !important;
+}
+.igbb-add-btn.igbb-comment-floating.igbb-outside-view {
+  display: none !important;
+}
+.igbb-add-btn.igbb-comment-floating.igbb-behind-likes {
   display: none !important;
 }

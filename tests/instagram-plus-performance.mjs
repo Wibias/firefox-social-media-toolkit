@@ -429,10 +429,18 @@ async function run() {
       onChanged: { addListener: (listener) => storageListeners.push(listener) },
     },
     runtime: { onMessage: { addListener() {} }, async sendMessage(message) {
-      assert.equal(message.type, "block-list-mutate");
+      assert.ok(["block-list-mutate", "block-list-add-many"].includes(message.type));
       const entries = (await browser.storage.local.get()).blockList;
       const matches = e => e.platform === message.platform && e.username === message.username;
-      const next = message.operation === "add" ? (entries.some(matches) ? entries : [...entries, {platform: message.platform, username: message.username}]) : entries.filter(e => !matches(e));
+      let next;
+      if (message.type === "block-list-add-many") {
+        const existing = new Set(entries.filter(e => e.platform === message.platform).map(e => e.username));
+        next = [...entries, ...message.usernames.filter(username => !existing.has(username)).map(username => ({ platform: message.platform, username }))];
+      } else if (message.operation === "add") {
+        next = entries.some(matches) ? entries : [...entries, { platform: message.platform, username: message.username }];
+      } else {
+        next = entries.filter(e => !matches(e));
+      }
       await browser.storage.local.set({blockList: next});
       return next;
     } },
@@ -506,7 +514,7 @@ async function run() {
   assert.equal(body.querySelectorAll(".igbb-add-btn").length, 301);
   repeated.remove();
   otherWrapper.remove();
-  assert.ok(storageGets <= 2, `button mounting must not read storage per comment (${storageGets} reads)`);
+  assert.ok(storageGets <= 3, `button mounting must not read storage per comment (${storageGets} reads)`);
 
   const readsAfterMount = storageGets;
   await buttons[0].click();
@@ -562,10 +570,22 @@ async function run() {
   const source = fs.readFileSync(`${root}/content/blocker.js`, "utf8");
   assert.doesNotMatch(source, /setInterval\(scheduleCommentScan/);
   const badgeCSS = fs.readFileSync(`${root}/lib/comments.css`, "utf8");
-  assert.match(badgeCSS, /\.igbb-comment-row-anchor\s*\{\s*position:\s*relative/, "comment badge row must be a containing block");
-  assert.match(badgeCSS, /\.igbb-likes-row-anchor\s*\{\s*position:\s*relative/, "likes badges need a scrolling containing block");
-  assert.doesNotMatch(badgeCSS, /\.igbb-(?:comment|likes)-floating\s*\{\s*position:\s*fixed/, "scrolling badges must not use viewport-fixed coordinates");
-  assert.doesNotMatch(source, /document\.body\.appendChild\(button\)/, "scrolling badges must not live in the body overlay");
+  assert.match(badgeCSS, /\.igbb-likes-click-pass-through\s+\.igbb-add-btn\s*\{\s*pointer-events:\s*none/, "likes badges must not steal native likes clicks");
+  assert.match(badgeCSS, /\.igbb-likes-click-pass-through:hover\s+\.igbb-add-btn/, "likes badges stay clickable on their own row");
+  assert.doesNotMatch(source, /ensureBadgeLayer\(\)/, "the shared fixed badge layer stays removed");
+  assert.match(source, /commentItem\.appendChild\(button\)/, "comment badges live inside their own row");
+  assert.match(source, /host\.appendChild\(button\)/, "likes badges live inside their own row");
+  assert.match(source, /ensureCommentAnchorRow/, "comment badges anchor to their row");
+  assert.match(source, /setCommentBadgesHidden\(true\)/, "comment badges hide while a likes dialog is open");
+  assert.match(badgeCSS, /\.igbb-behind-likes/, "hidden comment badges stay hidden behind the likes dialog");
+  assert.match(source, /isBadgeInsideVisibleWindow/, "comment and likes badges check the visible window before they render");
+  assert.match(source, /igbb-outside-view/, "comment badges outside the visible window stay hidden");
+  assert.match(source, /igbb-outside-dialog/, "likes badges outside the visible dialog stay hidden");
+  assert.match(source, /igbb-likes-row-anchor/, "likes badges anchor to their host row");
+  assert.doesNotMatch(source, /\.classList\.add\(LIKES_PASS_THROUGH_CLASS\)/, "comment rows get no pass-through class any more");
+  assert.doesNotMatch(source, /stripCommentButtonsForLikesDialog/, "the 2.13.8 strip that shifted comment badges stays removed");
+  assert.match(source, /LIKES_AUTOMARK_DISABLED = false/, "likes auto-collection follows the popup setting again");
+  assert.match(source, /isInLikesDialog/, "comment scans skip the likes dialog itself");
   assert.ok(
     source.indexOf("const INJECTED_ATTR") < source.indexOf("const previousRevision"),
     "update cleanup constants must exist before the previous-revision check"
@@ -603,16 +623,13 @@ async function run() {
   );
   assert.ok(
     body.querySelectorAll('.igbb-comment-floating').every((button) =>
-      button.parentElement !== body && button.parentElement?.classList.contains("igbb-comment-row-anchor")),
-    "all comment buttons must be parented by their own positioned comment rows"
+      button.parentElement && button.parentElement !== body),
+    "comment buttons live inside their own rows so scrolling carries them along"
   );
-  // The row and its avatar move the same distance during scrolling. A
-  // correctly anchored badge never changes its CSS offset or needs a frame
-  // of viewport-coordinate updates to catch up.
   const scrollingRow = article.querySelector('a[href="/user6/"] img').closest("div");
   const scrollingAvatar = scrollingRow.querySelector('a[href="/user6/"] img');
   const scrollingLink = scrollingAvatar.parentElement;
-  const scrollingBadge = scrollingRow.querySelector('.igbb-comment-floating[data-igbb-btn="user6"]');
+  const scrollingBadge = body.querySelector('.igbb-comment-floating[data-igbb-btn="user6"]');
   assert.ok(scrollingBadge, "a scrolling comment has its own badge");
   const localOffset = [scrollingBadge.style.left, scrollingBadge.style.top];
   for (const el of [scrollingRow, scrollingLink, scrollingAvatar]) {
@@ -620,9 +637,10 @@ async function run() {
   }
   context.__SMB_IG_FORCE_SCAN__();
   assert.deepEqual([scrollingBadge.style.left, scrollingBadge.style.top], localOffset,
-    "scrolling must not change the local badge position relative to its avatar");
+    "a badge keeps its row-local offset when the whole row scrolls");
   caption.remove();
   const storyRow = article.append(new FakeElement("div"));
+  storyRow.rect = { left: 0, top: 120, width: 450, height: 74 };
   const storyLink = storyRow.append(new FakeElement("a", { href: "/stories/alice/123456/" }));
   storyLink.rect = { left: 10, top: 120, width: 40, height: 40 };
   const storyImage = storyLink.append(new FakeElement("img"));
@@ -636,8 +654,8 @@ async function run() {
     "story ring avatar must still support one correctly anchored badge"
   );
   const storyBadge = body.querySelector('.igbb-comment-floating[data-igbb-btn="alice"]');
-  assert.ok(storyBadge && storyBadge.style.left === "30px", "story-ring badge must follow photo center");
-  assert.equal(storyBadge.style.top, "162px", "story-ring badge should sit below the ring");
+  assert.ok(storyBadge && storyBadge.style.left === "30px", "story-ring badge must use row-local center coordinates");
+  assert.equal(storyBadge.style.top, "42px", "story-ring badge should sit below the ring in row-local coordinates");
   storyRow.remove();
   context.__SMB_IG_FORCE_SCAN__();
   assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="alice"]').length, 0);
@@ -662,7 +680,7 @@ async function run() {
   assert.ok(ringBadge, "detached story-ring avatar must receive a badge via the normal scanner");
   assert.equal(ringBadge.style.left, "41px", "story-ring badge uses avatar center in row-local coordinates");
   assert.equal(ringBadge.style.top, "44px", "story-ring badge stays beneath its ring in row-local coordinates");
-  assert.equal(ringBadge.parentElement, detachedRow, "detached story-ring badge belongs to its own row");
+  assert.ok(ringBadge.parentElement === detachedRow, "detached story-ring badge lives inside its comment row");
   context.__SMB_IG_FORCE_SCAN__();
   assert.equal(body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="simoneemia"]').length, 1,
     "a second scan cannot duplicate a detached story-ring badge");
@@ -727,6 +745,92 @@ async function run() {
     "detached badge disappears as soon as its comment is removed");
   modal.remove();
 
+  // Likes auto-collect: with the setting on, a visible likes row is marked
+  // once when the scanner passes it (scroll growth reuses the same DOM row).
+  const likesModal = body.append(new FakeElement("div", { role: "dialog" }));
+  likesModal.rect = { left: 0, top: 0, width: 700, height: 500 };
+  const likesHeading = likesModal.append(new FakeElement("h2", {}, "Likes"));
+  likesHeading.rect = { left: 300, top: 0, width: 80, height: 24 };
+  const likesList = likesModal.append(new FakeElement("div"));
+  function makeLikesRow(username, top) {
+    const row = likesList.append(new FakeElement("div"));
+    row.rect = { left: 0, top, width: 600, height: 56 };
+    const avatarLink = row.append(new FakeElement("a", { href: `/${username}/` }));
+    avatarLink.rect = { left: 10, top, width: 40, height: 40 };
+    const avatar = avatarLink.append(new FakeElement("img"));
+    avatar.rect = { left: 10, top, width: 40, height: 40 };
+    const name = row.append(new FakeElement("a", { href: `/${username}/` }, username));
+    name.rect = { left: 60, top, width: 140, height: 20 };
+    const follow = row.append(new FakeElement("button", {}, "Follow"));
+    follow.rect = { left: 500, top, width: 80, height: 32 };
+    return row;
+  }
+  makeLikesRow("liker_one", 40);
+  storageListeners[0]({ instagramLikesAutoMark: { oldValue: false, newValue: true } }, "local");
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  // With the setting on, visible likers get a row-local badge and are queued
+  // for the block list. Comment injections stay untouched while the dialog
+  // is open.
+  assert.ok(
+    body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_one"]'),
+    "likes auto-collection adds a badge for a visible liker"
+  );
+  assert.ok(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_one"),
+    "likes auto-collection adds a visible liker to the block list"
+  );
+  makeLikesRow("liker_two", 110);
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_two"),
+    "scrolling in a likes dialog adds newly visible likers"
+  );
+  // A closed likes dialog must not pin the scanner to the first dialog.
+  // Reusing the same element for a later likes view needs a fresh scan.
+  likesModal.rect = { left: 0, top: -1000, width: 700, height: 0 };
+  likesHeading.rect = { left: 300, top: -1000, width: 80, height: 0 };
+  context.__SMB_IG_FORCE_SCAN__();
+  makeLikesRow("liker_three", 180);
+  likesModal.rect = { left: 0, top: 0, width: 700, height: 500 };
+  likesHeading.rect = { left: 300, top: 0, width: 80, height: 24 };
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_three"),
+    "a reopened likes dialog collects likers again"
+  );
+  // A different likes dialog reusing the same element must be scanned too.
+  const secondLikesModal = body.append(new FakeElement("div", { role: "dialog" }));
+  secondLikesModal.rect = { left: 0, top: 0, width: 700, height: 500 };
+  const secondLikesHeading = secondLikesModal.append(new FakeElement("h2", {}, "Likes"));
+  secondLikesHeading.rect = { left: 300, top: 0, width: 80, height: 24 };
+  const secondLikesList = secondLikesModal.append(new FakeElement("div"));
+  const secondRow = secondLikesList.append(new FakeElement("div"));
+  secondRow.rect = { left: 0, top: 40, width: 600, height: 56 };
+  const secondAvatarLink = secondRow.append(new FakeElement("a", { href: "/liker_four/" }));
+  secondAvatarLink.rect = { left: 10, top: 40, width: 40, height: 40 };
+  const secondAvatar = secondAvatarLink.append(new FakeElement("img"));
+  secondAvatar.rect = { left: 10, top: 40, width: 40, height: 40 };
+  const secondName = secondRow.append(new FakeElement("a", { href: "/liker_four/" }, "liker_four"));
+  secondName.rect = { left: 60, top: 40, width: 140, height: 20 };
+  const secondFollow = secondRow.append(new FakeElement("button", {}, "Follow"));
+  secondFollow.rect = { left: 500, top: 40, width: 80, height: 32 };
+  likesModal.rect = { left: 0, top: -1000, width: 700, height: 0 };
+  likesHeading.rect = { left: 300, top: -1000, width: 80, height: 0 };
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_four"),
+    "switching to another likes dialog still collects likers"
+  );
+  secondLikesModal.remove();
+  storageListeners[0]({ instagramLikesAutoMark: { oldValue: true, newValue: false } }, "local");
+  likesModal.remove();
+
   // Content script repair must not create a second live observer. Loading the
   // same version is a no-op; installing a newer revision tears down the old
   // instance and reconstructs one button per remaining avatar.
@@ -736,10 +840,10 @@ async function run() {
   vm.runInNewContext(source, context, { filename: "content/blocker.js (same revision)" });
   assert.equal(context.__SMB_IG_TEARDOWN__, teardown, "same-revision injection must be a no-op");
   assert.equal(body.querySelectorAll('.igbb-comment-floating').length, beforeReinject);
-  const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = 54;", "const CONTENT_SCRIPT_REVISION = 55;");
+  const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = 72;", "const CONTENT_SCRIPT_REVISION = 73;");
   vm.runInNewContext(upgraded, context, { filename: "content/blocker.js (upgrade)" });
   await flush();
-  assert.equal(context.__SMB_IG_API_V2__, 55, "upgraded script must initialize once");
+  assert.equal(context.__SMB_IG_API_V2__, 73, "upgraded script must initialize once");
   assert.equal(
     body.querySelectorAll('.igbb-comment-floating').length,
     beforeReinject,

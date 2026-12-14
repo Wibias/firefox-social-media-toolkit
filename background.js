@@ -44,19 +44,21 @@ const INSTAGRAM_MANUAL_MIN_DELAY_MS = 750;
 
 const CONTENT_SCRIPT_FILES = {
   instagram: {
-    required: ["content/blocker.js", "lib/grid-sort.js", "content/media-sorter.js"],
+    required: ["lib/comment-moderation.js", "content/blocker.js", "lib/grid-sort.js", "content/media-sorter.js"],
     optional: ["content/ig-manual-block.js"],
-    css: ["lib/comments.css", "content/media-sorter.css"],
+    css: ["lib/comment-moderation.css", "lib/comments.css", "content/media-sorter.css"],
   },
-  x: { required: ["content/x-blocker.js"], optional: [] },
+  x: { required: ["lib/comment-moderation.js", "content/x-blocker.js"], optional: [], css: ["lib/comment-moderation.css", "lib/x-blocker.css"] },
   tiktok: {
     required: [
       "content/tiktok-block-core.js",
       "content/tiktok-bridge.js",
       "content/tiktok-liker.js",
+      "lib/comment-moderation.js",
       "content/tiktok-blocker.js",
     ],
     optional: [],
+    css: ["lib/comment-moderation.css", "lib/tiktok-comments.css"],
   },
   twitch: {
     required: ["content/twitch-blocker.js"],
@@ -105,6 +107,59 @@ function mutateBlockList(platform, username, operation) {
   return result;
 }
 
+const BLOCK_LIST_ADD_MANY_LIMIT = 50;
+const BLOCK_LIST_USERNAME_PATTERN = /^[a-zA-Z0-9._]{1,30}$/;
+
+function normalizeBlockListUsernames(usernames) {
+  if (!Array.isArray(usernames)) return null;
+  const seen = new Set();
+  const normalized = [];
+  for (const raw of usernames) {
+    if (typeof raw !== "string") return null;
+    const username = raw.trim().replace(/^@+/, "").toLowerCase();
+    if (!BLOCK_LIST_USERNAME_PATTERN.test(username) || username === "p" || username === "reel" || username === "stories" || username === "explore") return null;
+    if (!seen.has(username)) {
+      seen.add(username);
+      normalized.push(username);
+    }
+    if (normalized.length > BLOCK_LIST_ADD_MANY_LIMIT) return null;
+  }
+  return normalized;
+}
+
+function addManyToBlockList(platform, usernames) {
+  if (platform !== "instagram") return Promise.reject(new Error("Invalid block list batch"));
+  const normalized = normalizeBlockListUsernames(usernames);
+  if (!normalized) return Promise.reject(new Error("Invalid block list batch"));
+  const result = listMutationQueue.then(async () => {
+    const entries = await getAllBlockEntries();
+    const existing = new Set(entries.filter((entry) => entry?.platform === platform).map((entry) => String(entry.username || "").toLowerCase()));
+    const additions = normalized.filter((username) => !existing.has(username)).map((username) => ({ platform, username }));
+    const next = additions.length ? [...entries, ...additions] : entries;
+    if (next !== entries) await browser.storage.local.set({ [BLOCK_LIST_KEY]: next });
+    return next;
+  });
+  listMutationQueue = result.catch(() => {});
+  return result;
+}
+
+function isInstagramContentSender(sender) {
+  try {
+    const url = new URL(sender?.url);
+    const tabUrl = new URL(sender?.tab?.url);
+    const host = url.hostname.toLowerCase();
+    return sender?.frameId === 0 &&
+      Number.isInteger(sender?.tab?.id) &&
+      typeof sender?.tab?.cookieStoreId === "string" &&
+      Boolean(sender.tab.cookieStoreId) &&
+      url.protocol === "https:" &&
+      url.origin === tabUrl.origin &&
+      (host === "instagram.com" || host.endsWith(".instagram.com"));
+  } catch {
+    return false;
+  }
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -146,9 +201,7 @@ async function removeUsernameFromBlockList(platform, username) {
   return mutateBlockList(platform, username, "remove");
 }
 
-// Auto-liker preferences are local unless the user grants Firefox's optional
-// technical/settings data permission. Legacy sync values are read once to
-// preserve existing settings; without consent no new sync writes are made.
+// Migrate legacy Sync preferences once; current preferences are local only.
 const LIKER_LOCAL_KEY = "smbLikerLocal";
 const LIKER_DEFAULTS = { enabled: false, delaySeconds: 3 };
 let likerSettingsQueue = Promise.resolve();
@@ -168,19 +221,10 @@ function normalizeLikerSettings(value) {
   };
 }
 
-async function hasLikerSyncConsent() {
-  try {
-    return await browser.permissions.contains({ data_collection: ["technicalAndInteraction"] }) === true;
-  } catch {
-    return false;
-  }
-}
-
 async function readLikerSettingsLocked() {
   const local = (await browser.storage.local.get(LIKER_LOCAL_KEY))[LIKER_LOCAL_KEY];
-  const maySync = await hasLikerSyncConsent();
   let current = normalizeLikerSettings(local);
-  if (maySync || local === undefined || local === null) {
+  if (local === undefined || local === null) {
     try {
       current = normalizeLikerSettings(await browser.storage.sync.get(current));
     } catch {}
@@ -203,9 +247,6 @@ function saveLikerSettings(partial) {
         && partial.delaySeconds >= 1 && partial.delaySeconds <= 30) {
       current.delaySeconds = partial.delaySeconds;
     }
-    if (await hasLikerSyncConsent()) {
-      await browser.storage.sync.set(current);
-    }
     await browser.storage.local.set({ [LIKER_LOCAL_KEY]: current });
     return current;
   });
@@ -218,14 +259,6 @@ function notifyLikerSettingsChanged() {
       browser.tabs.sendMessage(tab.id, { type: "settings-updated" }).catch(() => {});
     }
   }).catch(() => {});
-}
-
-for (const event of [browser.permissions?.onAdded, browser.permissions?.onRemoved]) {
-  event?.addListener(change => {
-    if (change.data_collection?.includes("technicalAndInteraction")) {
-      notifyLikerSettingsChanged();
-    }
-  });
 }
 
 async function updateBadge() {
@@ -666,7 +699,8 @@ async function probeContentScripts(platform) {
           };
           const buttons = Array.from(document.querySelectorAll(selector)).filter((button) => {
             if (platformName !== "instagram") return true;
-            const row = button.closest('[data-igbb-processed]');
+            if (!button.classList?.contains("igbb-comment-floating")) return false;
+            const row = button.parentElement;
             if (!row) return false;
             return (
               row.querySelector('a[href*="/c/"]') ||
@@ -836,6 +870,10 @@ browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message.type === "block-list-mutate") {
     return mutateBlockList(message.platform, message.username, message.operation);
+  }
+  if (message.type === "block-list-add-many") {
+    if (message.platform !== "instagram" || !isInstagramContentSender(sender)) return undefined;
+    return addManyToBlockList(message.platform, message.usernames);
   }
   if (message.type === "retry-job-account") {
     if (sender?.url !== browser.runtime.getURL("popup/popup.html")) return undefined;

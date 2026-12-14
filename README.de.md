@@ -1,7 +1,7 @@
 # Social Media Toolkit
 
 Die [GitHub-Vorabversionen](https://github.com/Wibias/firefox-social-media-toolkit/releases) bieten ab Version 2.11.3 die unsignierte XPI direkt zum Download an. Zum temporären Testen in `about:debugging#/runtime/this-firefox` **Temporäres Add-on laden** wählen und die XPI öffnen. Für eine dauerhafte Installation in regulärem Firefox ist weiterhin eine Mozilla-Signatur erforderlich.
-Auto-Liker-Einstellungen werden lokal gespeichert. Firefox Sync ist nur mit optionaler Datenfreigabe möglich.
+Auto-Liker-Einstellungen werden nur lokal gespeichert und nicht synchronisiert.
 
 Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 
@@ -9,9 +9,10 @@ Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 
 ## Funktionsumfang
 
-- Instagram: Blockliste, automatisches/manuelles Blockieren, Kommentar-Buttons, Media Sorter auf Profilen (Fotos, Videos, Datumsreihenfolge, Alle laden).
+- Instagram: Blockliste, automatisches/manuelles Blockieren, Kommentar-Buttons, Media Sorter auf Profilen (Fotos, Videos, Datumsreihenfolge, Alle laden) und optionales automatisches Sammeln sichtbarer Likes beim Scrollen.
 - X: Bulk Blocker.
 - TikTok: Bulk Blocker und Auto-Liker.
+- Instagram, X und TikTok: optionale lokale Kommentar-Prüfung, die Kommentare mit Beleidigung, Drohung, Hassrede oder Spam-Verdacht nur markiert. Sie blockiert oder meldet nichts automatisch und lässt sich im Popup ausschalten.
 - Twitch: Bulk Blocker mit Sammel-Buttons im Chat.
 - Ein Popup: Instagram > Bulk Blocker / Media Sorter, X > Bulk Blocker, TikTok > Bulk Blocker / Auto-Liker, Twitch > Bulk Blocker.
 - Das Popup startet auf der Plattform des aktiven Tabs; außerhalb der vier Seiten auf dem zuletzt geöffneten Bereich.

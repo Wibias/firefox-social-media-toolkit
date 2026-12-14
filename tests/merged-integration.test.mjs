@@ -11,8 +11,10 @@ test('all manifest scripts and styles exist', async () => {
   // The pure sorter parser is shared by the isolated UI and MAIN observer.
   // Distinct execution worlds are intentional, duplicate injections within a world are not.
   const injections=manifest.content_scripts.flatMap(entry=>[...entry.js,...entry.css].map(name=>(entry.world||'ISOLATED')+':'+name));
-  assert.equal(new Set(injections).size,injections.length,'no duplicate injections within a world');
-  assert.deepEqual(flat.filter((name,index)=>flat.indexOf(name)!==index),['lib/grid-sort.js']);
+  const sharedModeration = new Set(['ISOLATED:lib/comment-moderation.js','ISOLATED:lib/comment-moderation.css']);
+  const uniqueInjections = new Set(injections.filter((name) => !sharedModeration.has(name)));
+  assert.equal(uniqueInjections.size + sharedModeration.size, new Set(injections).size, 'no duplicate injections within a world apart from intentional per-site sharing');
+  assert.deepEqual(flat.filter((name,index)=>flat.indexOf(name)!==index),['lib/comment-moderation.js','lib/comment-moderation.css','lib/comment-moderation.js','lib/comment-moderation.css','lib/grid-sort.js']);
   const main=manifest.content_scripts.find(entry=>entry.world==='MAIN');
   assert.equal(main.run_at,'document_start');
   assert.ok(main.matches.every(match=>match.includes('instagram.com')));
