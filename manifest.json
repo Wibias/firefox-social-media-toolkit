@@ -153,9 +153,6 @@
           "websiteActivity",
           "browsingActivity",
           "personallyIdentifyingInfo"
-        ],
-        "optional": [
-          "technicalAndInteraction"
         ]
       }
     }

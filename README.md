@@ -40,7 +40,7 @@ Enable the current domain (or explicitly allow **All websites**), then use the i
 
 ## Permissions and privacy
 
-The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Platform integrations use authenticated requests, covered by the manifest data declaration. Auto-liker preferences are local unless the optional technical-and-interaction data permission is granted for Firefox Sync. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
+The extension uses platform host access, storage, cookies, tabs, scripting, alarms and request-handling permissions for its features. The optional viewer can request additional website access. Platform integrations use authenticated requests, covered by the manifest data declaration. Auto-liker preferences are stored locally and are not synchronized. See [PRIVACY.md](PRIVACY.md). The AMO data declaration and platform-specific consent requirements remain subject to review.
 
 ## Testing
 

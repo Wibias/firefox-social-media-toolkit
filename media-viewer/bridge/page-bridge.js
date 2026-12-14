@@ -61,6 +61,7 @@
   // post was regularly displaced while scrolling reels or switching stories.
   const mediaPayloadIndex = [];
   const mediaPayloadEntryLimit = 240;
+  const mediaPayloadVariantLimit = 256;
   const mediaPayloadQueueLimit = 12;
   const mediaPayloadByteLimit = 8 * 1024 * 1024;
   const mediaPayloadQueue = [];
@@ -101,15 +102,21 @@
   }
 
   function mergeIndexedEntry(existing, entry) {
-    ["videos", "images", "audios"].forEach((kind) => {
-      const seen = new Set((existing[kind] || []).map((item) => item.url));
-      (entry[kind] || []).forEach((item) => {
-        if (item && item.url && !seen.has(item.url)) {
+    for (const kind of ["videos", "images", "audios"]) {
+      // Signed URLs rotate even for the same rendition. Keep fresh candidates
+      // before older fallbacks so the per-post limit cannot pin expired links.
+      const seen = new Set();
+      const versions = [];
+      for (const batch of [entry[kind], existing[kind]]) {
+        for (const item of batch || []) {
+          if (versions.length === mediaPayloadVariantLimit) break;
+          if (!item?.url || seen.has(item.url)) continue;
           seen.add(item.url);
-          existing[kind].push(item);
+          versions.push(item);
         }
-      });
-    });
+      }
+      existing[kind] = versions;
+    }
   }
 
   function indexMediaEntries(entries) {
@@ -125,14 +132,13 @@
         mediaPayloadIndex.unshift(existing);
         return;
       }
-      mediaPayloadIndex.unshift({
+      const indexed = {
         key,
         shortcode: String(entry.shortcode || ""),
-        mediaId: String(entry.mediaId || ""),
-        videos: Array.isArray(entry.videos) ? entry.videos.slice() : [],
-        images: Array.isArray(entry.images) ? entry.images.slice() : [],
-        audios: Array.isArray(entry.audios) ? entry.audios.slice() : []
-      });
+        mediaId: String(entry.mediaId || "")
+      };
+      mergeIndexedEntry(indexed, entry);
+      mediaPayloadIndex.unshift(indexed);
       if (mediaPayloadIndex.length > mediaPayloadEntryLimit) {
         mediaPayloadIndex.length = mediaPayloadEntryLimit;
       }
@@ -307,7 +313,7 @@
     : "";
   if (/(^|\.)instagram\.com$/i.test(pageHost)) installProfileResponseCapture();
 
-  function rememberNetworkVideoUrl(url, when = performance.now()) {
+  function rememberNetworkVideoUrl(url, when, activeBlob) {
     if (!active) return;
     const normalized = normalizeNetworkVideoUrl(url);
     const kind = classifyNetworkMediaUrl(normalized);
@@ -328,7 +334,26 @@
     }
 
     // Live MSE loads: attribute fresh CDN fetches to the active/visible video.
-    attachNetworkVideoToActiveMedia(normalized, kind);
+    const blobUrl = activeBlob();
+    if (blobUrl) {
+      const map = kind === "audio" ? blobToNetworkAudios : blobToNetworkVideos;
+      const known = map.get(blobUrl) || [];
+      boundedSet(map, blobUrl, Array.from(new Set([normalized, ...known])).slice(0, 8));
+    }
+  }
+
+  function rememberNetworkResources(entries, fallbackWhen = 0) {
+    // All entries in this synchronous batch see the same viewport. Resolve
+    // it lazily, so a batch without media URLs never measures video geometry.
+    let blobUrl;
+    const activeBlob = () => blobUrl ??= activeVideoBlobUrl();
+    for (const entry of entries) {
+      rememberNetworkVideoUrl(
+        entry.name,
+        entry.responseEnd || entry.startTime || fallbackWhen,
+        activeBlob
+      );
+    }
   }
 
   // MSE playback hides the file behind a blob URL. The bytes the player appends
@@ -458,9 +483,9 @@
     return score;
   }
 
-  function attachNetworkVideoToActiveMedia(networkUrl, kind = "video") {
+  function activeVideoBlobUrl() {
     if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") {
-      return;
+      return "";
     }
 
     let best = null;
@@ -472,19 +497,8 @@
         bestScore = score;
       }
     });
-    if (!best) {
-      return;
-    }
-    const blobUrl = best.currentSrc || best.src || "";
-    if (!blobUrl.startsWith("blob:")) {
-      return;
-    }
-    const map = kind === "audio" ? blobToNetworkAudios : blobToNetworkVideos;
-    const known = map.get(blobUrl) || [];
-    boundedSet(map,
-      blobUrl,
-      Array.from(new Set([networkUrl, ...known])).slice(0, 8)
-    );
+    const blobUrl = best?.currentSrc || best?.src || "";
+    return blobUrl.startsWith("blob:") ? blobUrl : "";
   }
 
   function associateBlobWithRecentNetworkVideos(blobUrl) {
@@ -529,13 +543,8 @@
     if (typeof PerformanceObserver === "function") {
       try {
         const observer = new PerformanceObserver((list) => {
-          list.getEntries().forEach((entry) => {
-            const now = typeof performance !== "undefined" ? performance.now() : 0;
-            rememberNetworkVideoUrl(
-              entry.name,
-              entry.responseEnd || entry.startTime || now
-            );
-          });
+          const now = typeof performance !== "undefined" ? performance.now() : 0;
+          rememberNetworkResources(list.getEntries(), now);
           scan();
         });
         observer.observe({ type: "resource", buffered: true });
@@ -546,9 +555,7 @@
     }
 
     if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
-      performance.getEntriesByType("resource").forEach((entry) => {
-        rememberNetworkVideoUrl(entry.name, entry.responseEnd || entry.startTime || 0);
-      });
+      rememberNetworkResources(performance.getEntriesByType("resource"));
     }
   }
 

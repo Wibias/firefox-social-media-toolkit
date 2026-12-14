@@ -11,7 +11,7 @@
 - Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. For a job, the guard compares an overwrite against salted authentication-cookie digests held only in Firefox extension session storage. Raw cookie values are not stored or logged by the guard. It cannot prove the identity of the signed-in account or undo requests already dispatched.
 - Media sorting: Instagram post identifiers, media URLs, dates and engagement metadata are read from pages and platform requests.
 - Media viewer: enabled-site settings and diagnostics are stored locally. Media URLs, page metadata, images and video bytes can be processed or fetched for display. Some requests use site authentication; permitted TikTok CDN downloads use a restricted URL and size policy.
-- TikTok auto-liker: enablement and delay preferences are stored locally. When the optional technical-and-interaction data permission is granted, Firefox Sync can synchronize these preferences through the user's Mozilla account.
+- TikTok auto-liker: enablement and delay preferences are stored locally only and are not synchronized.
 - Imported/exported settings may include enabled websites and other private configuration.
 
 ## Recipients and control
@@ -28,7 +28,7 @@ Firefox Desktop 142 or later. Android compatibility is not declared or tested.
 
 ## Manifest data declaration
 
-The manifest declares authentication information (session-dependent platform operations), website content (media, cookies, headers and request/response data), website activity (account actions such as blocks and likes), browsing activity (page and media URLs) and personally identifying information (account handles and profile identifiers) as necessary for its primary platform integrations. Technical and interaction data is optional: the extension uses local auto-liker preferences by default and writes preferences to Firefox Sync only if Firefox reports the optional permission as granted. Existing Sync preferences can be read once to migrate them locally; this does not remove previously synchronized data from the user's Mozilla account. Denying optional Sync consent does not disable local auto-liker settings. No developer-operated collection service has been identified.
+The manifest declares authentication information (session-dependent platform operations), website content (media, cookies, headers and request/response data), website activity (account actions such as blocks and likes), browsing activity (page and media URLs) and personally identifying information (account handles and profile identifiers) as necessary for its primary platform integrations. Technical and interaction data is not declared as optional and is not collected for sync. Auto-liker preferences are kept locally. Existing Sync preferences can be read once to migrate them locally; this does not remove previously synchronized data from the user's Mozilla account. No developer-operated collection service has been identified.
 
 ## Release verification still required
 

@@ -1525,6 +1525,10 @@
         }
         window.setTimeout(() => {
           if (button.dataset.orphaned === "1") {
+            const orphanUrl = button.dataset.blobUrl;
+            if (orphanedControls.get(orphanUrl) === button) {
+              orphanedControls.delete(orphanUrl);
+            }
             button.remove();
             return;
           }
@@ -1909,7 +1913,7 @@
     return true;
   }
 
-  function positionControl(button, media, coveredByMedia = false) {
+  function positionControl(button, media, coveredByMedia = () => false) {
     if (!media) {
       return;
     }
@@ -1936,7 +1940,8 @@
     const sufficientlyVisible = mediaArea <= 0
       || (visibleWidth * visibleHeight) / mediaArea >= 0.3;
 
-    const covered = coveredByMedia || isModalCoveringMedia(media, rect);
+    const siblingCovers = visible && sufficientlyVisible && coveredByMedia();
+    const covered = siblingCovers || isModalCoveringMedia(media, rect);
     const dialog = containingDialog(media);
     const tallOverlay = isTallInstagramOverlay(media, rect);
     const topInset = storyControlInset(media, rect);
@@ -1980,7 +1985,7 @@
     if (isTikTokPage) {
       button.dataset.layoutReason = !visible ? "outside-viewport"
         : !sufficientlyVisible ? "partially-visible"
-        : coveredByMedia ? "sibling-media"
+        : siblingCovers ? "sibling-media"
         : isDialogHidden(media) ? "modal"
         : covered ? "ancestor-clipping" : "visible";
     }
@@ -2059,7 +2064,23 @@
   // Stacked twins (poster <img> behind a blob <video>, duplicated carousel
   // nodes) must not produce overlapping controls; the video or the larger
   // media wins and the smaller image control hides.
-  function isCoveredBySiblingMedia(media) {
+  function createSiblingCoverageCheck() {
+    // The controls are out of flow. Reuse media geometry and group membership
+    // within this layout pass instead of querying the same sibling group per control.
+    const rectangles = new WeakMap();
+    const groups = new WeakMap();
+    const rectFor = node => {
+      if (!rectangles.has(node)) rectangles.set(node, node.getBoundingClientRect?.());
+      return rectangles.get(node);
+    };
+    const mediaIn = scope => {
+      if (!groups.has(scope)) groups.set(scope, scope.querySelectorAll("img, video"));
+      return groups.get(scope);
+    };
+    return media => isCoveredBySiblingMedia(media, rectFor, mediaIn);
+  }
+
+  function isCoveredBySiblingMedia(media, rectFor, mediaIn) {
     if (!media || media.tagName?.toLowerCase() !== "img") {
       return false;
     }
@@ -2069,7 +2090,7 @@
       return false;
     }
 
-    const own = media.getBoundingClientRect?.();
+    const own = rectFor(media);
     if (!own || own.width <= 0 || own.height <= 0) {
       return false;
     }
@@ -2078,17 +2099,17 @@
     // made this quadratic, which is why large grids froze while scrolling.
     const scopes = [parent];
     const wider = parent.parentElement;
-    if (wider && wider !== document.body && wider.querySelectorAll("img, video").length <= 30) {
+    if (wider && wider !== document.body && mediaIn(wider).length <= 30) {
       scopes.push(wider);
     }
 
     for (const scope of scopes) {
-      for (const other of scope.querySelectorAll("img, video")) {
+      for (const other of mediaIn(scope)) {
         if (other === media) {
           continue;
         }
-        const rect = other.getBoundingClientRect();
-        if (!rectCoversRect(rect, own)) {
+        const rect = rectFor(other);
+        if (!rect || !rectCoversRect(rect, own)) {
           continue;
         }
         if (other.tagName?.toLowerCase() === "video"
@@ -2106,6 +2127,7 @@
     pendingAll = false;
     const pending = pendingControls;
     pendingControls = new Set();
+    const coveredBySibling = createSiblingCoverageCheck();
 
     controls.forEach((button, image) => {
       if (!full && !pending.has(button) && !needsViewportLayout(button)) {
@@ -2118,7 +2140,7 @@
       positionControl(
         button,
         findMediaForButton(button, image),
-        isCoveredBySiblingMedia(image)
+        () => coveredBySibling(image)
       );
     });
 
@@ -2152,9 +2174,10 @@
     scrollTimer = window.setTimeout(() => {
       scrollTimer = 0;
       dialogsCache = null;
+      const coveredBySibling = createSiblingCoverageCheck();
       controls.forEach((button, image) => {
         if (needsViewportLayout(button)) {
-          positionControl(button, image, isCoveredBySiblingMedia(image));
+          positionControl(button, image, () => coveredBySibling(image));
         }
       });
     }, 120);
