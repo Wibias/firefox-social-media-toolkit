@@ -1549,6 +1549,7 @@
     button.style.setProperty("margin", "0", "important");
     button.style.setProperty("inline-size", "23px", "important");
     button.style.setProperty("block-size", "23px", "important");
+    button.hidden = true;
     document.documentElement.append(button);
     controls.set(image, button);
     return button;
@@ -1904,6 +1905,7 @@
       unscaled ? "none" : `scale(${1 / safeX}, ${1 / safeY})`,
       "important"
     );
+    button.hidden = covered || !visible || !sufficientlyVisible;
     return true;
   }
 
@@ -1970,7 +1972,7 @@
       }
       // Visibility is handled by the tile's own clipping, so scrolling never
       // has to touch this control again.
-      button.hidden = covered;
+      button.hidden = covered || !visible || !sufficientlyVisible;
       return;
     }
 
@@ -2029,6 +2031,14 @@
     );
     button.style.left = `${left}px`;
     button.style.top = `${top}px`;
+    const onVisibleMedia =
+      rect.top >= 0 &&
+      rect.left >= 0 &&
+      left >= rect.left &&
+      top >= rect.top &&
+      left + width <= Math.min(window.innerWidth, rect.right) &&
+      top + height <= visibleBottom;
+    button.hidden = !onVisibleMedia;
   }
 
   function rectArea(rect) {

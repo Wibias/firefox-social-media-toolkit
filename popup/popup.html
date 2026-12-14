@@ -117,6 +117,30 @@
       </p>
     </section>
 
+    <section class="setting comment-moderation-setting">
+      <label class="toggle-row" for="comment-moderation-enabled">
+        <span class="label-text">Kommentar-Prüfung</span>
+        <input type="checkbox" id="comment-moderation-enabled" />
+        <span class="toggle-switch"></span>
+      </label>
+      <p class="hint" id="comment-moderation-hint">Markiert Kommentare mit Beleidigung, Drohung, Hassrede oder Spam-Verdacht. Es wird nichts automatisch blockiert oder gemeldet. Die Prüfung läuft lokal.</p>
+      <div class="comment-moderation-terms" id="comment-moderation-terms" hidden>
+        <label for="comment-moderation-terms-input">Eigene Wörter</label>
+        <textarea id="comment-moderation-terms-input" rows="3" spellcheck="false" placeholder="Ein Wort pro Zeile"></textarea>
+        <p class="hint" id="comment-moderation-terms-status" role="status" aria-live="polite">Bis zu 200 Wörter. Leer lassen für nur die eingebauten Regeln.</p>
+        <button type="button" id="comment-moderation-save" class="secondary small">Eigene Wörter speichern</button>
+      </div>
+    </section>
+
+    <section class="setting likes-auto-mark-setting" id="likes-auto-mark-setting" hidden>
+      <label class="toggle-row" for="likes-auto-mark-enabled">
+        <span class="label-text">Likes automatisch sammeln</span>
+        <input type="checkbox" id="likes-auto-mark-enabled" />
+        <span class="toggle-switch"></span>
+      </label>
+      <p class="hint">Nur Instagram. Wenn aktiv, werden Personen, die einen Kommentar geliked haben, beim Öffnen und Scrollen der Likes-Liste automatisch auf die Blockliste gesetzt. Die manuellen Plus-Buttons in den Kommentaren bleiben aktiv.</p>
+    </section>
+
 
     <section class="actions">
       <button type="button" id="start-btn" class="primary">Blockierung starten</button>
@@ -190,6 +214,7 @@
 
   <script src="../lib/platform-permissions.js"></script>
   <script src="../lib/platform-detect.js"></script>
+  <script src="../lib/comment-moderation.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

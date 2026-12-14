@@ -17,6 +17,8 @@
     "content/x-blocker.js",
     "icons/icon.svg",
     "lib/block-api.js",
+    "lib/comment-moderation.css",
+    "lib/comment-moderation.js",
     "lib/comments.css",
     "lib/grid-sort.js",
     "lib/ig-metrics-loader.js",

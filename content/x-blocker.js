@@ -5,6 +5,10 @@
   const BLOCK_LIST_KEY = "blockList";
   const INJECTED_ATTR = "data-smb-x-btn";
   const PROCESSED_ATTR = "data-smb-x-processed";
+  const AVATAR_LINK_CLASS = "smb-x-avatar-link";
+  const COMMENT_FLAG_CLASS = "smb-comment-flag";
+  const COMMENT_FLAG_ATTR = "data-smb-comment-flag";
+  const COMMENT_MODERATION_KEY = "commentModerationSettings";
   const TWEET_SELECTOR = '[data-testid="tweet"], article';
 
   const RESERVED_PATHS = new Set([
@@ -21,6 +25,8 @@
   let allEntries = [];
   let xBlockedUsers = new Set();
   let blockListLoading = null;
+  let commentModerationSettings = { enabled: false, terms: [] };
+  let commentModerationLoading = null;
 
   function log(...args) {
     console.log("[Social Media Blocker/X]", ...args);
@@ -83,6 +89,75 @@
       });
     }
     return blockListLoading;
+  }
+
+  function ensureCommentModerationLoaded() {
+    if (!commentModerationLoading) {
+      const moderate = globalThis.SocialMediaCommentModeration;
+      const load = moderate?.loadSettings
+        ? moderate.loadSettings()
+        : Promise.resolve(
+          browser.storage.local
+            .get({ [COMMENT_MODERATION_KEY]: { enabled: false, terms: [] } })
+            .then((stored) => moderate?.parseSettings
+              ? moderate.parseSettings(stored?.[COMMENT_MODERATION_KEY])
+              : { enabled: false, terms: [] })
+        );
+      commentModerationLoading = Promise.resolve(load)
+        .then((settings) => {
+          commentModerationSettings = settings && typeof settings === "object"
+            ? settings
+            : { enabled: false, terms: [] };
+          return commentModerationSettings;
+        })
+        .catch(() => {
+          commentModerationSettings = { enabled: false, terms: [] };
+          return commentModerationSettings;
+        });
+    }
+    return commentModerationLoading;
+  }
+
+  function tweetText(tweet, username) {
+    const textNode = tweet.querySelector?.('[data-testid="tweetText"]');
+    let text = textNode ? (textNode.textContent || "").trim() : "";
+    if (!text) {
+      const chunks = [];
+      for (const node of tweet.querySelectorAll?.("span, div") || []) {
+        const value = (node.textContent || "").trim();
+        if (!value || value.length > 1000) continue;
+        if (node.querySelector?.("." + COMMENT_FLAG_CLASS)) continue;
+        const ownText = Array.from(node.childNodes || [])
+          .filter((child) => child.nodeType === 3)
+          .map((child) => child.nodeValue || "")
+          .join(" ")
+          .trim();
+        chunks.push(ownText || value);
+      }
+      text = chunks.join(" ");
+    }
+    if (username) text = text.replace(new RegExp("@" + username.replace(/[.*+?^()|[\]{}]/g, "\\$&") + "\\b", "i"), " ");
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  function processCommentModeration(tweet, username) {
+    const moderate = globalThis.SocialMediaCommentModeration;
+    if (!tweet || !moderate?.markElement) return;
+    if (!commentModerationSettings?.enabled) {
+      moderate.unmarkElement?.(tweet);
+      return;
+    }
+    let result = null;
+    try {
+      const text = tweetText(tweet, username);
+      result = text ? moderate.classify(text, commentModerationSettings) : null;
+    } catch { result = null; }
+    if (!result) {
+      moderate.unmarkElement?.(tweet);
+      return;
+    }
+    const textNode = tweet.querySelector?.('[data-testid="tweetText"]');
+    moderate.markElement(tweet, result, textNode?.parentElement || tweet);
   }
 
   async function getXBlockList() {
@@ -184,11 +259,15 @@
     const avatar = tweet.querySelector('[data-testid="Tweet-User-Avatar"]');
     if (avatar) {
       const avatarLink = avatar.closest('a[href^="/"]');
-      const column = avatarLink ? avatarLink.parentElement : avatar.parentElement;
-      if (column) {
+      if (avatarLink) avatarLink.classList.add(AVATAR_LINK_CLASS);
+      const preferredColumn = avatarLink ? avatarLink.parentElement : avatar.parentElement;
+      if (preferredColumn && preferredColumn.isConnected) {
         const reference = avatarLink || avatar;
-        column.insertBefore(button, reference.nextSibling);
-        return;
+        if (reference && reference.parentElement === preferredColumn) {
+          preferredColumn.insertBefore(button, reference.nextSibling);
+          if (button.closest("a")) button.remove();
+          else return;
+        }
       }
     }
 
@@ -210,14 +289,66 @@
       if (nameContainer) nameContainer.appendChild(button);
       else tweet.appendChild(button);
     }
+    if (button.closest("a")) button.remove();
+  }
+
+  function badgeBlocksAvatarLink(button) {
+    if (!button || !button.isConnected || button.closest("a")) return true;
+    if (typeof button.getBoundingClientRect !== "function") return false;
+    const rect = button.getBoundingClientRect();
+    if (!rect.width || !rect.height) return false;
+    const tweet = button.closest("article") || button.closest('[data-testid="tweet"]');
+    if (!tweet) return false;
+    const authorCell = tweet.querySelector('[data-testid="User-Name"]');
+    if (authorCell && authorCell.getBoundingClientRect().width > 0 && authorCell.getBoundingClientRect().height > 0) {
+      return false;
+    }
+    for (const link of tweet.querySelectorAll('a[href^="/"]')) {
+      if (link.contains(button)) return true;
+      const linkRect = link.getBoundingClientRect();
+      if (!linkRect.width || !linkRect.height) continue;
+      const overlaps =
+        rect.left < linkRect.right &&
+        rect.right > linkRect.left &&
+        rect.top < linkRect.bottom &&
+        rect.bottom > linkRect.top;
+      const points = overlaps
+        ? [
+            [rect.left + rect.width / 2, rect.top + rect.height / 2],
+            [rect.left + 1, rect.top + 1],
+            [rect.right - 1, rect.top + 1],
+            [rect.left + 1, rect.bottom - 1],
+            [rect.right - 1, rect.bottom - 1],
+          ]
+        : [
+            [linkRect.left + linkRect.width / 2, linkRect.top + linkRect.height / 2],
+          ];
+      for (const [x, y] of points) {
+        if (x < linkRect.left || x > linkRect.right || y < linkRect.top || y > linkRect.bottom) continue;
+        const stack = document.elementsFromPoint(x, y);
+        if (stack[0] === button) return true;
+      }
+    }
+    return false;
+  }
+
+  function pruneBlockingBadges() {
+    for (const button of document.querySelectorAll(`[${INJECTED_ATTR}]`)) {
+      if (badgeBlocksAvatarLink(button)) button.remove();
+    }
   }
 
   function processTweet(tweet) {
-    if (tweet.hasAttribute(PROCESSED_ATTR)) return;
+    const alreadyProcessed = tweet.hasAttribute(PROCESSED_ATTR);
     const username = findAuthorUsername(tweet);
     if (!username) return;
-    mountBlockButton(tweet, username);
-    tweet.setAttribute(PROCESSED_ATTR, "1");
+    if (!alreadyProcessed) {
+      mountBlockButton(tweet, username);
+      tweet.setAttribute(PROCESSED_ATTR, "1");
+    }
+    const mounted = tweet.querySelector(`[${INJECTED_ATTR}]`);
+    if (mounted && badgeBlocksAvatarLink(mounted)) mounted.remove();
+    processCommentModeration(tweet, username);
   }
 
   function scanTweets(root = document) {
@@ -225,6 +356,7 @@
     if (root.matches?.(TWEET_SELECTOR)) tweets.push(root);
     for (const tweet of root.querySelectorAll?.(TWEET_SELECTOR) || []) tweets.push(tweet);
     for (const tweet of tweets) processTweet(tweet);
+    pruneBlockingBadges();
   }
 
   function scheduleCommentScan(delay = 100) {
@@ -239,6 +371,7 @@
       for (const root of roots) {
         if (root.isConnected) scanTweets(root);
       }
+      pruneBlockingBadges();
     }, delay);
   }
 
@@ -248,12 +381,36 @@
       applyBlockList(changes[BLOCK_LIST_KEY].newValue || []);
       updateButtonStates();
     }
+    if (changes[COMMENT_MODERATION_KEY]) {
+      const moderate = globalThis.SocialMediaCommentModeration;
+      commentModerationSettings = moderate?.parseSettings
+        ? moderate.parseSettings(changes[COMMENT_MODERATION_KEY].newValue)
+        : { enabled: false, terms: [] };
+      if (!commentModerationSettings.enabled) {
+        moderate?.clearMarks?.(document);
+      } else {
+        scanTweets();
+      }
+    }
   });
 
   document.addEventListener(
     "click",
     () => {
       scheduleCommentScan(300);
+    },
+    true
+  );
+
+  let pruneFrame = 0;
+  document.addEventListener(
+    "scroll",
+    () => {
+      if (pruneFrame) return;
+      pruneFrame = requestAnimationFrame(() => {
+        pruneFrame = 0;
+        pruneBlockingBadges();
+      });
     },
     true
   );
@@ -274,6 +431,9 @@
   observer.observe(document.body, { childList: true, subtree: true });
 
   ensureBlockListLoaded();
+  ensureCommentModerationLoaded().then(() => {
+    if (commentModerationSettings?.enabled) scanTweets();
+  });
   scanTweets();
   const X_BEARER =
     "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";

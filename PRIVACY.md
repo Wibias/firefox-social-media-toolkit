@@ -5,6 +5,7 @@
 ## Data handled
 
 - Moderation: user-selected social-media account names, the block list, job progress and diagnostic messages are handled in Firefox extension storage.
+- Comment screening: off by default. When enabled, comment text already visible on Instagram, X or TikTok pages is classified locally in the browser. The result is shown as a flag on the page and is not stored or sent anywhere. Only the on/off setting and any custom words entered by the user are stored locally in extension storage.
 - Optional reading list: off by default. Saving explicitly stores a normalized post URL and optional note locally. It never keeps media bytes, temporary Blob/CDN URLs, or syncs entries. Other browser caches and explicit exports are separate.
 - Authenticated actions: Instagram, X, TikTok and Twitch features use the user's existing sessions, including cookies or session tokens where required. Account actions are sent to the corresponding platform.
 - Moderation safety: during a running job, changes to recognized authentication-cookie names, domains and cookie-store IDs may stop the queue. For a job, the guard compares an overwrite against salted authentication-cookie digests held only in Firefox extension session storage. Raw cookie values are not stored or logged by the guard. It cannot prove the identity of the signed-in account or undo requests already dispatched.

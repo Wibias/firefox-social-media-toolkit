@@ -1,13 +1,16 @@
 (function () {
   "use strict";
 
-  const CONTENT_SCRIPT_REVISION = 1;
+  const CONTENT_SCRIPT_REVISION = 2;
   const READY_ATTR = "data-smb-tiktok-ready";
   const USERNAME_PATTERN = /^[a-zA-Z0-9._]{1,24}$/;
   const BLOCK_LIST_KEY = "blockList";
   const JOB_KEY = "job";
   const FAST_MODE_KEY = "blockerFastMode";
   const INJECTED_ATTR = "data-ttbb-btn";
+  const COMMENT_FLAG_CLASS = "smb-comment-flag";
+  const COMMENT_FLAG_ATTR = "data-smb-comment-flag";
+  const COMMENT_MODERATION_KEY = "commentModerationSettings";
   const USERNAME_WRAPPER_SELECTOR = '[data-e2e^="comment-username"]';
   const COMMENT_ROOT_SELECTORS = [
     '[data-e2e="comment-list"]',
@@ -33,6 +36,8 @@
   let commentScanScheduled = false;
   let blockingInProgress = false;
   let fastMode = true;
+  let commentModerationSettings = { enabled: false, terms: [] };
+  let commentModerationLoading = null;
 
   const TIMING = {
     normal: {
@@ -80,6 +85,77 @@
   async function loadBlockerSettings() {
     const stored = await browser.storage.local.get({ [FAST_MODE_KEY]: true });
     fastMode = stored[FAST_MODE_KEY] !== false;
+  }
+
+  function ensureCommentModerationLoaded() {
+    if (!commentModerationLoading) {
+      const moderate = globalThis.SocialMediaCommentModeration;
+      const load = moderate?.loadSettings
+        ? moderate.loadSettings()
+        : Promise.resolve(
+          browser.storage.local
+            .get({ [COMMENT_MODERATION_KEY]: { enabled: false, terms: [] } })
+            .then((stored) => moderate?.parseSettings
+              ? moderate.parseSettings(stored?.[COMMENT_MODERATION_KEY])
+              : { enabled: false, terms: [] })
+        );
+      commentModerationLoading = Promise.resolve(load)
+        .then((settings) => {
+          commentModerationSettings = settings && typeof settings === "object"
+            ? settings
+            : { enabled: false, terms: [] };
+          return commentModerationSettings;
+        })
+        .catch(() => {
+          commentModerationSettings = { enabled: false, terms: [] };
+          return commentModerationSettings;
+        });
+    }
+    return commentModerationLoading;
+  }
+
+  function commentText(commentItem, username) {
+    if (!commentItem) return "";
+    const textNodes = Array.from(commentItem.querySelectorAll?.('[data-e2e^="comment-text"]') || []);
+    const chunks = [];
+    for (const node of textNodes) {
+      const value = (node.textContent || "").trim();
+      if (value) chunks.push(value);
+    }
+    if (!chunks.length) {
+      for (const node of commentItem.querySelectorAll?.("span, div, p") || []) {
+        if (node.querySelector?.("." + COMMENT_FLAG_CLASS)) continue;
+        const ownText = Array.from(node.childNodes || [])
+          .filter((child) => child.nodeType === 3)
+          .map((child) => child.nodeValue || "")
+          .join(" ")
+          .trim();
+        if (ownText && ownText.length >= 2 && ownText.length <= 1000) chunks.push(ownText);
+      }
+    }
+    let text = chunks.join(" ").replace(/\s+/g, " ").trim();
+    if (username) text = text.replace(new RegExp("@" + username.replace(/[.*+?^()|[\]{}]/g, "\\$&") + "\\b", "i"), " ");
+    return text;
+  }
+
+  function processCommentModeration(commentItem, username) {
+    const moderate = globalThis.SocialMediaCommentModeration;
+    if (!commentItem || !moderate?.markElement) return;
+    if (!commentModerationSettings?.enabled) {
+      moderate.unmarkElement?.(commentItem);
+      return;
+    }
+    let result = null;
+    try {
+      const text = commentText(commentItem, username);
+      result = text ? moderate.classify(text, commentModerationSettings) : null;
+    } catch { result = null; }
+    if (!result) {
+      moderate.unmarkElement?.(commentItem);
+      return;
+    }
+    const textNode = commentItem.querySelector?.('[data-e2e^="comment-text"]');
+    moderate.markElement(commentItem, result, textNode?.parentElement || commentItem);
   }
 
   function log(...args) {
@@ -511,11 +587,13 @@
 
     if (shouldSkipUsername(username, link, wrapper)) return;
 
-    if (!commentItem || commentItem.querySelector(`[${INJECTED_ATTR}]`)) {
-      return;
+    if (!commentItem) return;
+
+    if (!commentItem.querySelector(`[${INJECTED_ATTR}]`)) {
+      mountCommentButton(wrapper, username);
     }
 
-    mountCommentButton(wrapper, username);
+    processCommentModeration(commentItem, username);
   }
 
   function scanComments() {
@@ -1203,6 +1281,18 @@
       fastMode = changes[FAST_MODE_KEY].newValue !== false;
     }
 
+    if (changes[COMMENT_MODERATION_KEY]) {
+      const moderate = globalThis.SocialMediaCommentModeration;
+      commentModerationSettings = moderate?.parseSettings
+        ? moderate.parseSettings(changes[COMMENT_MODERATION_KEY].newValue)
+        : { enabled: false, terms: [] };
+      if (!commentModerationSettings.enabled) {
+        moderate?.clearMarks?.(document);
+      } else {
+        scheduleCommentScan();
+      }
+    }
+
     if (changes[BLOCK_LIST_KEY]) {
       document.querySelectorAll(`.ttbb-add-btn[${INJECTED_ATTR}]`).forEach((button) => {
         const username = button.getAttribute(INJECTED_ATTR);
@@ -1248,6 +1338,9 @@
 
   loadBlockerSettings().then(() => {
     log("Geladen", fastMode ? "(Fast Mode)" : "");
+  });
+  ensureCommentModerationLoaded().then(() => {
+    if (commentModerationSettings?.enabled) scheduleCommentScan();
   });
 })();
 

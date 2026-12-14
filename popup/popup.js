@@ -3,7 +3,10 @@
 const JOB_KEY_PREFIX = "smb-job:";
 const BLOCK_LIST_KEY = "blockList";
 const FAST_MODE_KEY = "blockerFastMode";
+const COMMENT_MODERATION_KEY = "commentModerationSettings";
+const LIKES_AUTO_MARK_KEY = "instagramLikesAutoMark";
 const POPUP_PLATFORM_KEY = "popupLastPlatform";
+const AUTO_REPAIR_KEY = "smb-auto-repair-attempts";
 const BLOCKER_DEFAULTS = { [FAST_MODE_KEY]: true };
 const LIKER_DEFAULTS = { enabled: false, delaySeconds: 3 };
 
@@ -64,6 +67,13 @@ const clearBtn = document.getElementById("clear-btn");
 const blockerFastModeEl = document.getElementById("blocker-fast-mode");
 const blockerDelayEl = document.getElementById("blocker-delay");
 const blockerDelayValueEl = document.getElementById("blocker-delay-value");
+const commentModerationEnabledEl = document.getElementById("comment-moderation-enabled");
+const commentModerationTermsEl = document.getElementById("comment-moderation-terms");
+const commentModerationTermsInputEl = document.getElementById("comment-moderation-terms-input");
+const commentModerationTermsStatusEl = document.getElementById("comment-moderation-terms-status");
+const commentModerationSaveBtn = document.getElementById("comment-moderation-save");
+const likesAutoMarkSettingEl = document.getElementById("likes-auto-mark-setting");
+const likesAutoMarkEnabledEl = document.getElementById("likes-auto-mark-enabled");
 const startBtn = document.getElementById("start-btn");
 const stopBtn = document.getElementById("stop-btn");
 const startAllBtn = document.getElementById("start-all-btn");
@@ -93,6 +103,27 @@ let tiktokTab = "blocker";
 let permissionCheckId = 0;
 let permissionAction = "grant";
 const autoRepairAttempts = new Set();
+let autoRepairAttemptsLoaded = null;
+
+function loadAutoRepairAttempts() {
+  if (!autoRepairAttemptsLoaded) {
+    autoRepairAttemptsLoaded = browser.storage.local.get({ [AUTO_REPAIR_KEY]: [] })
+      .then((stored) => {
+        const list = Array.isArray(stored?.[AUTO_REPAIR_KEY]) ? stored[AUTO_REPAIR_KEY] : [];
+        for (const platform of list) {
+          if (typeof platform === "string" && platform) autoRepairAttempts.add(platform);
+        }
+        return autoRepairAttempts;
+      })
+      .catch(() => autoRepairAttempts);
+  }
+  return autoRepairAttemptsLoaded;
+}
+
+function rememberAutoRepairAttempt(platform) {
+  autoRepairAttempts.add(platform);
+  browser.storage.local.set({ [AUTO_REPAIR_KEY]: Array.from(autoRepairAttempts) }).catch(() => {});
+}
 
 async function getBlockList() {
   const stored = await browser.storage.local.get(BLOCK_LIST_KEY);
@@ -125,6 +156,10 @@ function setRunningUi(isRunning) {
   stopBtn.disabled = !isRunning;
   blockerDelayEl.disabled = isRunning;
   blockerFastModeEl.disabled = isRunning;
+  if (commentModerationEnabledEl) commentModerationEnabledEl.disabled = isRunning;
+  if (commentModerationTermsInputEl) commentModerationTermsInputEl.disabled = isRunning;
+  if (commentModerationSaveBtn) commentModerationSaveBtn.disabled = isRunning;
+  if (likesAutoMarkEnabledEl) likesAutoMarkEnabledEl.disabled = isRunning;
   clearBtn.disabled = isRunning;
   blockListEl.querySelectorAll("button").forEach((b) => { b.disabled = isRunning; });
 }
@@ -283,6 +318,7 @@ function syncPlatformUi() {
   panelLikerEl.hidden = !showLiker;
   panelMediaSorterEl.hidden = !showMediaSorter;
   panelBlockerEl.hidden = showLiker || showMediaSorter;
+  if (likesAutoMarkSettingEl) likesAutoMarkSettingEl.hidden = !isInstagram;
   emptyListHintEl.textContent = EMPTY_LIST_COPY[activePlatform];
   footerNoteEl.textContent = showMediaSorter
     ? "Sortiert Profile lokal im Browser. Nach einem Update Instagram-Tabs neu laden."
@@ -314,8 +350,10 @@ async function refreshPermissionBanner() {
   }
 
   if (probe.supported && probe.tabCount > 0 && probe.responsive === 0) {
+    await loadAutoRepairAttempts();
+    if (checkId !== permissionCheckId || platform !== activePlatform) return;
     if (!autoRepairAttempts.has(platform)) {
-      autoRepairAttempts.add(platform);
+      rememberAutoRepairAttempt(platform);
       await repairInactivePlatform(platform);
       return;
     }
@@ -327,6 +365,10 @@ async function refreshPermissionBanner() {
     return;
   }
 
+  if (autoRepairAttempts.has(platform)) {
+    autoRepairAttempts.delete(platform);
+    browser.storage.local.set({ [AUTO_REPAIR_KEY]: Array.from(autoRepairAttempts) }).catch(() => {});
+  }
   permissionBannerEl.hidden = true;
 }
 
@@ -405,6 +447,50 @@ blockerDelayEl.addEventListener("input", () => {
 
 blockerFastModeEl.addEventListener("change", async () => {
   await browser.storage.local.set({ [FAST_MODE_KEY]: blockerFastModeEl.checked });
+});
+
+function syncCommentModerationUi() {
+  if (!commentModerationEnabledEl || !commentModerationTermsEl) return;
+  commentModerationTermsEl.hidden = !commentModerationEnabledEl.checked;
+}
+
+async function saveCommentModerationTerms() {
+  if (!commentModerationTermsInputEl || !commentModerationTermsStatusEl) return;
+  const raw = commentModerationTermsInputEl.value || "";
+  const moderate = globalThis.SocialMediaCommentModeration;
+  const terms = moderate?.parseTerms ? moderate.parseTerms(raw) : [];
+  const current = await browser.storage.local.get({
+    [COMMENT_MODERATION_KEY]: { enabled: commentModerationEnabledEl.checked, terms: [] },
+  });
+  const previous = current[COMMENT_MODERATION_KEY] || {};
+  await browser.storage.local.set({
+    [COMMENT_MODERATION_KEY]: { enabled: commentModerationEnabledEl.checked, terms },
+  });
+  void previous;
+  commentModerationTermsStatusEl.textContent = terms.length
+    ? terms.length + " eigene Wörter gespeichert."
+    : "Gespeichert. Nur die eingebauten Regeln sind aktiv.";
+}
+
+async function saveCommentModerationEnabled() {
+  const enabled = commentModerationEnabledEl.checked;
+  syncCommentModerationUi();
+  await browser.storage.local.set({
+    [COMMENT_MODERATION_KEY]: {
+      enabled,
+      terms: commentModerationTermsInputEl ? commentModerationTermsInputEl.value.split(/\n/) : [],
+    },
+  });
+}
+
+commentModerationEnabledEl?.addEventListener("change", () => {
+  void saveCommentModerationEnabled();
+});
+commentModerationSaveBtn?.addEventListener("click", () => {
+  void saveCommentModerationTerms();
+});
+likesAutoMarkEnabledEl?.addEventListener("change", async () => {
+  await browser.storage.local.set({ [LIKES_AUTO_MARK_KEY]: likesAutoMarkEnabledEl.checked === true });
 });
 
 clearBtn.addEventListener("click", async () => {
@@ -556,6 +642,35 @@ document.querySelectorAll("#tiktok-submenus .submenu-btn").forEach((btn) => {
 async function loadBlockerSettings() {
   const stored = await browser.storage.local.get(BLOCKER_DEFAULTS);
   blockerFastModeEl.checked = stored[FAST_MODE_KEY] !== false;
+  return stored;
+}
+
+async function loadCommentModerationSettings() {
+  const stored = await browser.storage.local.get({
+    [COMMENT_MODERATION_KEY]: { enabled: false, terms: [] },
+  });
+  const raw = stored[COMMENT_MODERATION_KEY] || {};
+  const moderate = globalThis.SocialMediaCommentModeration;
+  const settings = moderate?.parseSettings
+    ? moderate.parseSettings(raw)
+    : { enabled: raw.enabled === true, terms: Array.isArray(raw.terms) ? raw.terms : [] };
+  if (commentModerationEnabledEl) commentModerationEnabledEl.checked = settings.enabled === true;
+  if (commentModerationTermsInputEl) {
+    commentModerationTermsInputEl.value = (settings.terms || []).join("\n");
+  }
+  if (commentModerationTermsStatusEl) {
+    commentModerationTermsStatusEl.textContent = settings.terms?.length
+      ? settings.terms.length + " eigene Wörter gespeichert."
+      : "Bis zu 200 Wörter. Leer lassen für nur die eingebauten Regeln.";
+  }
+  syncCommentModerationUi();
+  return settings;
+}
+
+async function loadLikesAutoMarkSetting() {
+  const stored = await browser.storage.local.get({ [LIKES_AUTO_MARK_KEY]: false });
+  if (likesAutoMarkEnabledEl) likesAutoMarkEnabledEl.checked = stored[LIKES_AUTO_MARK_KEY] === true;
+  return likesAutoMarkEnabledEl?.checked === true;
 }
 
 function detectCurrentTabPlatform() {
@@ -615,6 +730,8 @@ syncPlatformUi();
 updateBlockerDelay(parseFloat(blockerDelayEl.value));
 loadLikerSettings();
 loadBlockerSettings();
+loadCommentModerationSettings();
+loadLikesAutoMarkSetting();
 initializePlatform();
 
 

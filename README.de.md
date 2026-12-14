@@ -9,9 +9,10 @@ Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 
 ## Funktionsumfang
 
-- Instagram: Blockliste, automatisches/manuelles Blockieren, Kommentar-Buttons, Media Sorter auf Profilen (Fotos, Videos, Datumsreihenfolge, Alle laden).
+- Instagram: Blockliste, automatisches/manuelles Blockieren, Kommentar-Buttons, Media Sorter auf Profilen (Fotos, Videos, Datumsreihenfolge, Alle laden) und optionales automatisches Sammeln sichtbarer Likes beim Scrollen.
 - X: Bulk Blocker.
 - TikTok: Bulk Blocker und Auto-Liker.
+- Instagram, X und TikTok: optionale lokale Kommentar-Prüfung, die Kommentare mit Beleidigung, Drohung, Hassrede oder Spam-Verdacht nur markiert. Sie blockiert oder meldet nichts automatisch und lässt sich im Popup ausschalten.
 - Twitch: Bulk Blocker mit Sammel-Buttons im Chat.
 - Ein Popup: Instagram > Bulk Blocker / Media Sorter, X > Bulk Blocker, TikTok > Bulk Blocker / Auto-Liker, Twitch > Bulk Blocker.
 - Das Popup startet auf der Plattform des aktiven Tabs; außerhalb der vier Seiten auf dem zuletzt geöffneten Bereich.
