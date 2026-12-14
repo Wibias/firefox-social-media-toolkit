@@ -30,9 +30,6 @@
   let activeLikesDialog = null;
   let activeLikesDialogSignature = "";
   const LIKES_LAYER_ATTR = "data-igbb-likes-layer";
-  // The automatic likes collection respects the popup setting. The 2.13.8
-  // strip of comment-row injections is gone, so the stored setting no longer
-  // needs a hard kill switch.
   const LIKES_AUTOMARK_DISABLED = false;
   const previousRevision = document.documentElement?.getAttribute?.("data-smb-ig-ready");
   if (previousRevision && previousRevision !== String(CONTENT_SCRIPT_REVISION)) {
@@ -1414,10 +1411,6 @@
     }
   }
 
-  // 2.13.8 stripped every injection out of the whole comments dialog on
-  // each likes click. That half-tore-down React's tree, left the comment
-  // badges shifted, and still broke the second counter. Removed.
-
   function noteActiveLikesDialog(dialog) {
     if (!dialog || !isVisible(dialog)) return false;
     const signature = likesDialogSignature(dialog);
@@ -1635,7 +1628,6 @@
         commentBadgeButtons.delete(button);
         button.remove();
       } else if (validCommentAnchor(owner)) {
-        // Viewport offsets refresh on layout changes, scroll and resize.
         positionButtonUnderMedia(owner.row, owner.media, button, owner.link.getAttribute("href") || "");
       } else {
         commentBadgeButtons.delete(button);

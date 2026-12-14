@@ -626,8 +626,6 @@ async function run() {
       button.parentElement && button.parentElement !== body),
     "comment buttons live inside their own rows so scrolling carries them along"
   );
-  // Badges use row-local coordinates. Moving the whole row while scrolling
-  // must leave the badge offset inside the row unchanged.
   const scrollingRow = article.querySelector('a[href="/user6/"] img').closest("div");
   const scrollingAvatar = scrollingRow.querySelector('a[href="/user6/"] img');
   const scrollingLink = scrollingAvatar.parentElement;
