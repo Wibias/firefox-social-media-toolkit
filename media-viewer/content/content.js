@@ -1859,7 +1859,7 @@
     return { host, hostRect };
   }
 
-  function anchorControlInFrame(button, media, rect, topInset) {
+  function anchorControlInFrame(button, media, rect, topInset, visibility) {
     const frame = tightFrameHost(media, rect);
     if (!frame) {
       return false;
@@ -1909,7 +1909,7 @@
       unscaled ? "none" : `scale(${1 / safeX}, ${1 / safeY})`,
       "important"
     );
-    button.hidden = covered || !visible || !sufficientlyVisible;
+    button.hidden = visibility.covered || !visibility.visible || !visibility.sufficientlyVisible;
     return true;
   }
 
@@ -1949,7 +1949,11 @@
     const host = media.parentElement;
 
     if (isInstagramStoryCard(media, rect, dialog)
-      && anchorControlInFrame(button, media, rect, topInset)) {
+      && anchorControlInFrame(button, media, rect, topInset, {
+        covered,
+        visible,
+        sufficientlyVisible
+      })) {
       button.hidden = covered || !visible || !sufficientlyVisible;
       return;
     }

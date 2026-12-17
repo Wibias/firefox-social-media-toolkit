@@ -477,6 +477,7 @@ async function run() {
     filename: "content/blocker.js",
   });
   await flush();
+  const pageObserver = mutationCallback;
 
   for (const button of body.querySelectorAll(".igbb-add-btn")) buttons.push(button);
   if (buttons.length !== 300) console.warn("TEST DIAGNOSTIC", document.documentElement.attributes, "mounted", buttons.length);
@@ -765,7 +766,7 @@ async function run() {
     follow.rect = { left: 500, top, width: 80, height: 32 };
     return row;
   }
-  makeLikesRow("liker_one", 40);
+  const firstLikesRow = makeLikesRow("liker_one", 40);
   storageListeners[0]({ instagramLikesAutoMark: { oldValue: false, newValue: true } }, "local");
   context.__SMB_IG_FORCE_SCAN__();
   await new Promise((resolve) => setTimeout(resolve, 450));
@@ -780,12 +781,47 @@ async function run() {
     blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_one"),
     "likes auto-collection adds a visible liker to the block list"
   );
-  makeLikesRow("liker_two", 110);
+  // React can remove a foreign badge child when hovering a row. Removing the
+  // badge alone must trigger a rescan of the open dialog and restore it.
+  const firstLikesBadge = body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_one"]');
+  const firstLikesHost = firstLikesBadge.parentElement;
+  firstLikesBadge.remove();
+  pageObserver([{ addedNodes: [], removedNodes: [firstLikesBadge], target: firstLikesHost }]);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const restoredFirstBadge = body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_one"]');
+  assert.ok(restoredFirstBadge, "a removed likes badge is restored while the dialog stays open");
+  assert.notEqual(restoredFirstBadge, firstLikesBadge, "the restored likes badge is a fresh DOM node");
+
+  const secondLikesRow = makeLikesRow("liker_two", 110);
   context.__SMB_IG_FORCE_SCAN__();
   await new Promise((resolve) => setTimeout(resolve, 450));
   assert.ok(
     blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_two"),
     "scrolling in a likes dialog adds newly visible likers"
+  );
+  // Virtualized lists may recycle the same DOM row for a different account.
+  // The seen marker must follow the username so the new account still gets
+  // its badge and is collected.
+  const recycledAvatarLink = secondLikesRow.children.find((node) =>
+    node.tagName === "A" && node.textContent === ""
+  );
+  const recycledNameLink = secondLikesRow.children.find((node) =>
+    node.tagName === "A" && node.textContent === "liker_two"
+  );
+  const previousBadge = secondLikesRow.querySelector('.igbb-likes-floating[data-igbb-btn="liker_two"]');
+  previousBadge.remove();
+  recycledAvatarLink.setAttribute("href", "/liker_recycled/");
+  recycledNameLink.setAttribute("href", "/liker_recycled/");
+  recycledNameLink.ownText = "liker_recycled";
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_recycled"]'),
+    "a recycled likes row gets a badge for its new account"
+  );
+  assert.ok(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_recycled"),
+    "a recycled likes row adds its new account to the block list"
   );
   // A closed likes dialog must not pin the scanner to the first dialog.
   // Reusing the same element for a later likes view needs a fresh scan.
@@ -829,6 +865,26 @@ async function run() {
   );
   secondLikesModal.remove();
   storageListeners[0]({ instagramLikesAutoMark: { oldValue: true, newValue: false } }, "local");
+  likesModal.rect = { left: 0, top: 0, width: 700, height: 500 };
+  likesHeading.rect = { left: 300, top: 0, width: 80, height: 24 };
+  const manualLikesRow = makeLikesRow("liker_manual", 180);
+  pageObserver([{ addedNodes: [manualLikesRow], removedNodes: [], target: likesList }]);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const manualLikesBadge = body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_manual"]');
+  assert.ok(manualLikesBadge, "manual likes badges remain available with auto-collection off");
+  const manualLikesHost = manualLikesBadge.parentElement;
+  manualLikesBadge.remove();
+  pageObserver([{ addedNodes: [], removedNodes: [manualLikesBadge], target: manualLikesHost }]);
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.ok(
+    body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_manual"]'),
+    "manual likes badges are restored after row re-rendering without auto-collection"
+  );
+  assert.equal(
+    blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_manual"),
+    false,
+    "auto-collection off must not add manually badged likers to the block list"
+  );
   likesModal.remove();
 
   // Content script repair must not create a second live observer. Loading the
