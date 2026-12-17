@@ -3,6 +3,9 @@
 ## 2.12.1 (release candidate)
 
 - Fix Media Viewer controls missing on Instagram story cards. Story frame positioning now receives the calculated visibility state, so visible cards show the viewer button and covered cards remain hidden.
+- Keep likes badges visible in the comment likes dialog when Instagram re-renders a row on hover, scrolling or mouse leave. Missing badges are restored immediately while the dialog remains open.
+- Make automatic likes collection handle recycled likes rows by tracking the seen username on each row, so newly visible accounts still receive a badge and are added to the block list.
+- Keep manual likes badges available when automatic likes collection is turned off.
 
 ## 2.12.0 (release candidate)
 
