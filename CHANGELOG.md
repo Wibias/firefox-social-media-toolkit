@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.1 (release candidate)
+
+- Fix Media Viewer controls missing on Instagram story cards. Story frame positioning now receives the calculated visibility state, so visible cards show the viewer button and covered cards remain hidden.
+
 ## 2.12.0 (release candidate)
 
 - Add optional local comment screening for Instagram, X and TikTok. When enabled in the popup, comments that look like insults, threats, hate speech or spam get a visible flag. The flag is only a hint for review. Nothing is blocked or reported automatically, no comment text is sent to a server, and custom words are stored locally.

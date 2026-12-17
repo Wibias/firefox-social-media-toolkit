@@ -340,6 +340,63 @@ test("keeps story controls below the progress and header overlay", () => {
   assert.match(contentStyles, /pointer-events: auto !important/);
 });
 
+test("positions story controls inside their frame without hiding visible cards", () => {
+  const anchorSource = contentSource.slice(
+    contentSource.indexOf("function anchorControlInFrame"),
+    contentSource.indexOf("function positionControl")
+  );
+  const positioningSource = contentSource.slice(
+    contentSource.indexOf("function positionControl"),
+    contentSource.indexOf("function rectArea")
+  );
+  assert.match(
+    positioningSource,
+    /anchorControlInFrame\(button,\s*media,\s*rect,\s*topInset,\s*\{[\s\S]*?covered[\s\S]*?visible[\s\S]*?sufficientlyVisible[\s\S]*?\}/
+  );
+
+  const hostRect = { left: 0, top: 0, right: 300, bottom: 500, width: 300, height: 500 };
+  const host = {
+    offsetWidth: 300,
+    offsetHeight: 500,
+    parentElement: null,
+    children: [],
+    getBoundingClientRect: () => hostRect,
+    appendChild(child) {
+      child.parentElement = this;
+      this.children.push(child);
+    },
+  };
+  const button = {
+    hidden: true,
+    parentElement: null,
+    style: {
+      values: {},
+      setProperty(name, value) { this.values[name] = value; },
+    },
+  };
+  const context = vm.createContext({
+    controlInset: 8,
+    getComputedStyle: () => ({ position: "relative" }),
+    tightFrameHost: () => ({ host, hostRect }),
+  });
+  const anchor = vm.runInContext(`${anchorSource}\nanchorControlInFrame;`, context);
+  const media = { parentElement: host };
+
+  assert.equal(anchor(button, media, hostRect, 8, {
+    covered: false,
+    visible: true,
+    sufficientlyVisible: true,
+  }), true);
+  assert.equal(button.hidden, false);
+
+  anchor(button, media, hostRect, 8, {
+    covered: true,
+    visible: true,
+    sufficientlyVisible: true,
+  });
+  assert.equal(button.hidden, true);
+});
+
 test("viewer controls hide while their media top is scrolled out", () => {
   assert.match(contentSource, /rect\.top >= 0/);
   assert.match(contentSource, /rect\.left >= 0/);
