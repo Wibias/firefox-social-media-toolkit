@@ -115,6 +115,18 @@ test("defers grid layout while the page is scrolling", () => {
   assert.equal(api.shouldDeferLayout(1000, 0, 250), false);
 });
 
+test("leaves the native grid untouched for newest and all", async () => {
+  assert.equal(api.isNativeOrder({ sort: "newest", filter: "all" }), true);
+  assert.equal(api.isNativeOrder({ sort: "oldest", filter: "all" }), false);
+  assert.equal(api.isNativeOrder({ sort: "newest", filter: "photo" }), false);
+  const source = await readFile(new URL("../content/media-sorter.js", import.meta.url), "utf8");
+  assert.match(source, /if \(api\.isNativeOrder\(settings\)\) \{/);
+  assert.ok(
+    source.indexOf("api.isNativeOrder(settings)") < source.indexOf("const preserveScroll ="),
+    "native newest order returns before any order or grid writes"
+  );
+});
+
 test("keeps the visible grid item anchored after a reorder", () => {
   assert.equal(api.scrollTopForAnchor(1200, 300, 180), 1080);
   assert.equal(api.scrollTopForAnchor(500, 200, 250), 550);

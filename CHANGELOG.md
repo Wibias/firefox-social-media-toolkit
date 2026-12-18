@@ -6,6 +6,8 @@
 - Keep likes badges visible in the comment likes dialog when Instagram re-renders a row on hover, scrolling or mouse leave. Missing badges are restored immediately while the dialog remains open.
 - Make automatic likes collection handle recycled likes rows by tracking the seen username on each row, so newly visible accounts still receive a badge and are added to the block list.
 - Keep manual likes badges available when automatic likes collection is turned off.
+- Keep the automatic likes collection switch usable while a blocking job is running, so newly collected accounts can be stopped immediately.
+- Leave Instagram's native profile grid untouched when the newest sort with the all filter is active, preventing images from shifting during infinite scrolling.
 
 ## 2.12.0 (release candidate)
 

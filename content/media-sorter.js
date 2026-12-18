@@ -394,6 +394,21 @@
       updateBar(items);
       return;
     }
+    const root = layout.mode === "rows" ? layout.root : layout.grid;
+    const hasSorterLayout = Boolean(root?.classList?.contains(GRID_CLASS)
+      || layout.root?.querySelector?.("." + ITEM_CLASS));
+    if (api.isNativeOrder(settings)) {
+      if (hasSorterLayout) {
+        const anchor = captureScrollAnchor(items);
+        clearLayout();
+        if (!isPostOverlayOpen()) restoreScrollAnchor(anchor);
+      }
+      appliedSort = settings.sort;
+      appliedFilter = settings.filter;
+      updateBar(items);
+      void loadMetricValues(items);
+      return;
+    }
     const preserveScroll = settings.sort === appliedSort && settings.filter === appliedFilter;
     const anchor = preserveScroll ? captureScrollAnchor(items) : null;
     applyGrid(items);

@@ -159,7 +159,6 @@ function setRunningUi(isRunning) {
   if (commentModerationEnabledEl) commentModerationEnabledEl.disabled = isRunning;
   if (commentModerationTermsInputEl) commentModerationTermsInputEl.disabled = isRunning;
   if (commentModerationSaveBtn) commentModerationSaveBtn.disabled = isRunning;
-  if (likesAutoMarkEnabledEl) likesAutoMarkEnabledEl.disabled = isRunning;
   clearBtn.disabled = isRunning;
   blockListEl.querySelectorAll("button").forEach((b) => { b.disabled = isRunning; });
 }
