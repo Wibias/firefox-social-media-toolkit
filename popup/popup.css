@@ -486,7 +486,7 @@ body.job-running #stop-btn {
 
 body.job-running #stop-btn:hover:not(:disabled) { filter: brightness(1.08); }
 
-body.job-running .toggle-row,
+body.job-running .toggle-row:has(input:disabled),
 body.job-running .delay-setting > label {
   cursor: default;
 }

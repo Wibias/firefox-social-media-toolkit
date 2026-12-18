@@ -42,6 +42,11 @@ test('Instagram comment badges are deduplicated by weak avatar identity',async()
   assert.match(js,/avatarButtonByMedia\.get\(media\)\?\.isConnected/);
   assert.match(js,/avatarImages\.length > 1\) break/);
 });
+test('automatic likes collection remains toggleable while a blocker job runs',async()=>{
+  const js=await get('popup/popup.js');
+  assert.doesNotMatch(js,/likesAutoMarkEnabledEl\)?\.disabled\s*=\s*isRunning/);
+  assert.match(js,/likesAutoMarkEnabledEl\?\.addEventListener\("change"/);
+});
 test('long-lived TikTok state is bounded',async()=>{
   const js=await get('content/tiktok-liker.js');
   assert.match(js,/MAX_REMEMBERED_VIDEOS = 400/);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.12.2 (release candidate)
+
+- Keep the automatic likes collection switch usable while a blocking job is running, so newly collected accounts can be stopped immediately.
+- Leave Instagram's native profile grid untouched when the newest sort with the all filter is active, preventing images from shifting during infinite scrolling.
+
 ## 2.12.1 (release candidate)
 
 - Fix Media Viewer controls missing on Instagram story cards. Story frame positioning now receives the calculated visibility state, so visible cards show the viewer button and covered cards remain hidden.
