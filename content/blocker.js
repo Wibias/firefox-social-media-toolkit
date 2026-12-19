@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_SCRIPT_REVISION = 74;
+  const CONTENT_SCRIPT_REVISION = 75;
   if (globalThis.__SMB_IG_API_V2__ === CONTENT_SCRIPT_REVISION) return;
   // A content-script repair may reinject this file into an existing tab.
   // Stop the previous revision before starting new observers/listeners.
@@ -127,7 +127,7 @@
   const likesDialogCache = new WeakMap();
   let instagramBlockList = new Set();
   let blockListLoading = null;
-  let instagramEntries = [];
+  let blockListRevision = 0;
   let commentModerationSettings = { enabled: false, terms: [] };
   let commentModerationLoading = null;
   let likesAutoMarkEnabled = false;
@@ -161,6 +161,30 @@
   const COMMENT_BADGE_LAYER_ATTR = "data-igbb-comment-layer";
   let commentBadgeLayerHost = null;
   const commentBadgeButtons = new Set();
+  const retiredBadges = new WeakSet();
+  const pendingProfileLinks = new WeakMap();
+  const pendingLikesLayout = new Set();
+  const likesLayoutObserver = typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => {
+      if (!alive) return;
+      for (const { target } of entries) {
+        const button = likesButtonLinks.get(target);
+        if (pendingLikesLayout.has(button)) positionLikesButton(button, likesButtonOwners.get(button).dialog);
+      }
+    })
+    : null;
+  const badgeVisibilityObserver = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+      if (!alive) return;
+      for (const { target, isIntersecting } of entries) {
+        if (!target.isConnected) {
+          badgeVisibilityObserver.unobserve(target);
+          continue;
+        }
+        updateBadgeVisibility(target, isIntersecting);
+      }
+    })
+    : null;
 
   function log(...args) {
     console.log("[Instagram Bulk Blocker]", ...args);
@@ -238,7 +262,6 @@
   }
 
   function applyBlockList(entries) {
-    instagramEntries = Array.isArray(entries) ? entries.slice() : [];
     const next = new Set(platformUsernames(entries).map(normalizeUsername).filter(Boolean));
     const changed = new Set();
     for (const username of instagramBlockList) {
@@ -253,10 +276,10 @@
 
   function ensureBlockListLoaded() {
     if (!blockListLoading) {
+      const revision = blockListRevision;
       blockListLoading = getBlockList().then((entries) => {
-        if (!alive) return;
+        if (!alive || revision !== blockListRevision) return;
         applyBlockList(entries);
-        updateButtonStates(null);
       });
     }
     return blockListLoading;
@@ -366,6 +389,7 @@
         await ensureBlockListLoaded();
         const stillMissing = usernames.filter((username) => !instagramBlockList.has(username));
         if (!isCurrent() || !stillMissing.length) return;
+        const revision = blockListRevision;
         const entries = await browser.runtime.sendMessage({
           type: "block-list-add-many",
           platform: "instagram",
@@ -373,7 +397,7 @@
         });
         if (!isCurrent()) return;
         if (!Array.isArray(entries)) throw new Error("Block list batch add failed");
-        applyBlockList(entries);
+        if (revision === blockListRevision) applyBlockList(entries);
       } catch {
         if (!isCurrent()) return;
         for (const username of usernames) likesAutoAddPending.add(username);
@@ -454,9 +478,20 @@
 
   function refreshButtonState(button, username) {
     const inList = instagramBlockList.has(username);
-    button.textContent = inList ? "✓" : "+";
+    const label = inList ? "✓" : "+";
+    if (button.textContent !== label) button.textContent = label;
     button.classList.toggle("igbb-added", inList);
-    button.title = inList ? "Aus Blockliste entfernen" : "Zur Blockliste hinzufügen";
+    const title = inList ? "Aus Blockliste entfernen" : "Zur Blockliste hinzufügen";
+    if (button.title !== title) button.title = title;
+  }
+
+  // Replacing "+" with "✓" removes a text node. Losing the button itself
+  // is a mutation on its parent and must still trigger Instagram row repair.
+  function isPageMutation({ target, addedNodes, removedNodes, type }) {
+    if (type === "attributes") return avatarButtonByLink.has(target) || likesButtonLinks.has(target) || pendingProfileLinks.has(target);
+    if (commentButtonAnchors.has(target) || likesButtonOwners.has(target)) return false;
+    if (removedNodes?.length === 1 && !addedNodes?.length && retiredBadges.has(removedNodes[0])) return false;
+    return true;
   }
 
   function removeStaleBadgeLayers() {
@@ -465,7 +500,6 @@
     document.querySelectorAll?.("[" + COMMENT_BADGE_LAYER_ATTR + "]").forEach((layer) => layer.remove());
     likesLayerHost = null;
     commentBadgeLayerHost = null;
-    commentBadgeButtons.clear();
   }
 
   // Badges live inside their Instagram rows again. Row-local absolute
@@ -499,18 +533,30 @@
       event.preventDefault();
       event.stopPropagation();
 
+      const owner = commentButtonAnchors.get(button) || likesButtonOwners.get(button);
+      if (!alive || !button.isConnected || !owner || !button.parentElement?.contains(owner.link)) return;
+      if (owner.link.tagName === "A" && usernameFromHref(owner.link.getAttribute("href")) !== username) return;
       button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = "…";
+      button.title = "Blockliste wird aktualisiert";
+      let failed = false;
       try {
         await ensureBlockListLoaded();
+        const revision = blockListRevision;
         const alreadyAdded = instagramBlockList.has(username);
         const entries = await browser.runtime.sendMessage({
           type: "block-list-mutate", platform: "instagram", username,
           operation: alreadyAdded ? "remove" : "add"
         });
         if (!Array.isArray(entries)) throw new Error("Block list mutation failed");
-        applyBlockList(entries);
-        refreshButtonState(button, username);
+        if (alive && revision === blockListRevision) applyBlockList(entries);
+      } catch {
+        failed = true;
       } finally {
+        refreshButtonState(button, username);
+        if (failed) button.title = "Speichern fehlgeschlagen. Zum Wiederholen klicken.";
+        button.removeAttribute("aria-busy");
         button.disabled = false;
       }
     });
@@ -753,18 +799,21 @@
     pendingCommentRoots.clear();
     const items = [];
     const seen = new Set();
+    const visited = new Set();
     for (const start of roots) {
       let root = start;
       if (!root?.isConnected) continue;
-      const before = items.length;
       for (let depth = 0; root && depth < 7; depth += 1, root = root.parentElement) {
-        for (const item of collectCommentItems(root)) {
+        if (visited.has(root)) break;
+        visited.add(root);
+        const found = collectCommentItems(root);
+        for (const item of found) {
           if (!seen.has(item)) {
             seen.add(item);
             items.push(item);
           }
         }
-        if (items.length > before) break;
+        if (found.length) break;
         if (root === document.body || root === document.documentElement) break;
       }
     }
@@ -953,8 +1002,7 @@
     const owner = commentButtonAnchors.get(button);
     if (!owner || owner.row !== commentItem || owner.media !== media) return false;
     if (!validCommentAnchor(owner)) {
-      button.remove();
-      commentBadgeButtons.delete(button);
+      removeBadge(button);
       return false;
     }
     const mediaRect = media.getBoundingClientRect();
@@ -981,15 +1029,11 @@
     const behindLikes = Boolean(activeLikesDialog?.isConnected && isVisible(activeLikesDialog));
     const nextLeft = `${left}px`;
     const nextTop = `${top}px`;
-    button.hidden = false;
-    button.classList.remove("igbb-behind-likes", "igbb-outside-view");
     if (button.style.left !== nextLeft) button.style.left = nextLeft;
     if (button.style.top !== nextTop) button.style.top = nextTop;
     if (button.parentElement !== commentItem) commentItem.appendChild(button);
-    const outsideView = !isBadgeInsideVisibleWindow(button, commentItem);
-    button.hidden = behindLikes || outsideView;
     button.classList.toggle("igbb-behind-likes", behindLikes);
-    button.classList.toggle("igbb-outside-view", outsideView);
+    trackBadgeVisibility(button);
     // localStorage can throw SecurityError in restricted/private contexts.
     let debugEnabled = false;
     try { debugEnabled = globalThis.localStorage?.getItem("smbDebugAvatarButtons") === "1"; } catch { /* optional diagnostics */ }
@@ -1003,6 +1047,39 @@
       }
     }
     return true;
+  }
+
+  function removeBadge(button) {
+    retiredBadges.add(button);
+    if (pendingLikesLayout.delete(button)) likesLayoutObserver?.unobserve(likesButtonOwners.get(button).link);
+    badgeVisibilityObserver?.unobserve(button);
+    commentBadgeButtons.delete(button);
+    button.remove();
+  }
+
+  // A virtual list dropping whole rows needs cleanup, not a repair of
+  // every surviving row. Losing just a badge or a dialog still needs repair.
+  function releaseDetachedRows(node) {
+    if (node.isConnected || !node.querySelectorAll || (activeLikesDialog && node.contains(activeLikesDialog))) return false;
+    const buttons = node.querySelectorAll(`.igbb-add-btn[${INJECTED_ATTR}]`);
+    if (!buttons.length) return false;
+    for (const button of buttons) {
+      const owner = commentButtonAnchors.get(button) || likesButtonOwners.get(button);
+      if (!owner || !node.contains(owner.row || owner.host) || owner.link.isConnected) return false;
+      if (likesButtonLinks.get(owner.link) === button) likesButtonLinks.delete(owner.link);
+      removeBadge(button);
+    }
+    return true;
+  }
+
+  function trackBadgeVisibility(button) {
+    if (badgeVisibilityObserver) badgeVisibilityObserver.observe(button);
+    else updateBadgeVisibility(button, isBadgeInsideVisibleWindow(button, button.parentElement));
+  }
+
+  function updateBadgeVisibility(button, visible) {
+    const outsideClass = likesButtonOwners.has(button) ? "igbb-outside-dialog" : "igbb-outside-view";
+    button.classList.toggle(outsideClass, !visible);
   }
 
   function isBadgeInsideVisibleWindow(button, commentItem) {
@@ -1140,7 +1217,7 @@
         processCommentModeration(commentItem, owner.username);
         return;
       }
-      existing.remove();
+      removeBadge(existing);
     }
     if (!hasReplyControl(commentItem) && !commentItem.querySelector('a[href*="/c/"]')) return;
     if (!isInsideCommentSection(commentItem) || commentItem.closest("header, nav")) return;
@@ -1237,22 +1314,23 @@
     const rect = link.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       button.hidden = true;
+      if (!pendingLikesLayout.has(button)) {
+        pendingLikesLayout.add(button);
+        likesLayoutObserver?.observe(link);
+      }
       return;
     }
-    const dialogRect = dialog.getBoundingClientRect();
+    if (pendingLikesLayout.delete(button)) likesLayoutObserver?.unobserve(link);
     const hostRect = host.getBoundingClientRect();
     const left = Math.round(rect.right + 6 - hostRect.left - (host.clientLeft || 0) + (host.scrollLeft || 0));
     const top = Math.round(rect.top + Math.max(0, (rect.height - 18) / 2) - hostRect.top - (host.clientTop || 0) + (host.scrollTop || 0));
     const nextLeft = `${left}px`;
     const nextTop = `${top}px`;
-    button.hidden = false;
-    button.classList.remove("igbb-outside-dialog");
+    if (button.hidden) button.hidden = false;
     if (button.style.left !== nextLeft) button.style.left = nextLeft;
     if (button.style.top !== nextTop) button.style.top = nextTop;
     if (button.parentElement !== host) host.appendChild(button);
-    const outsideDialog = !isBadgeInsideVisibleWindow(button, host);
-    button.hidden = outsideDialog;
-    button.classList.toggle("igbb-outside-dialog", outsideDialog);
+    trackBadgeVisibility(button);
   }
 
   function likesDialogOf(node) {
@@ -1300,12 +1378,13 @@
   function ensureLikesButton(link, username, dialog = null) {
     let button = likesButtonLinks.get(link);
     const existingHost = button ? likesButtonOwners.get(button)?.host : null;
-    if (button?.isConnected && existingHost?.contains(button) && existingHost.contains(link)) {
+    if (button?.isConnected && button.getAttribute(INJECTED_ATTR) === username
+      && existingHost?.contains(button) && existingHost.contains(link)) {
       positionLikesButton(button, dialog || closestModalRoot(link));
       return button;
     }
     if (button) {
-      button.remove();
+      removeBadge(button);
       likesButtonLinks.delete(link);
     }
     const targetDialog = dialog || closestModalRoot(link);
@@ -1322,18 +1401,8 @@
     host.appendChild(button);
     likesButtonOwners.set(button, { host, link, dialog: targetDialog, kind: "likes" });
     likesButtonLinks.set(link, button);
-    // An extended scrolling session must not retain arbitrary numbers of links.
-    if (likesButtonLinks.size > 400) {
-      for (const [oldLink, oldButton] of likesButtonLinks) {
-        if (oldLink === link) continue;
-        const rect = oldLink.getBoundingClientRect();
-        if (!oldLink.isConnected || rect.bottom < 0 || rect.top > window.innerHeight) {
-          oldButton.remove();
-          likesButtonLinks.delete(oldLink);
-        }
-        if (likesButtonLinks.size <= 300) break;
-      }
-    }
+    // Keep offscreen rows clickable on return. A removed row is released
+    // by repositionLikesButtons as soon as the removal is observed.
     positionLikesButton(button, targetDialog);
     return button;
   }
@@ -1346,7 +1415,7 @@
       const host = owner?.host;
       if (!link.isConnected || !button.isConnected || !host?.contains(button) || !host.contains(link) || !dialog?.isConnected || !dialog.contains(link)) {
         scheduleLikesDialogRepairScan();
-        button.remove();
+        removeBadge(button);
         likesButtonLinks.delete(link);
         continue;
       }
@@ -1440,9 +1509,7 @@
   function clearLikesButtonsForDialogChange() {
     clearTimeout(likesDialogRepairTimer);
     likesDialogRepairTimer = 0;
-    for (const button of Array.from(document.querySelectorAll(".igbb-likes-floating[" + INJECTED_ATTR + "]"))) {
-      button.remove();
-    }
+    for (const button of likesButtonLinks.values()) removeBadge(button);
     likesButtonLinks.clear();
     removeStaleBadgeLayers();
     try { globalThis.SocialMediaCommentModeration?.clearMarks?.(document); } catch { /* ignore */ }
@@ -1455,7 +1522,6 @@
     const behind = Boolean(hidden);
     for (const button of Array.from(commentBadgeButtons)) {
       button.classList.toggle("igbb-behind-likes", behind);
-      if (!behind) button.hidden = false;
     }
   }
 
@@ -1497,7 +1563,9 @@
     ) return;
     stopLikesAutoMarkObserver();
     if (typeof MutationObserver !== "function") return;
-    likesAutoMarkObserver = new MutationObserver(() => scheduleLikesAutoMarkScan());
+    likesAutoMarkObserver = new MutationObserver((mutations) => {
+      if (mutations.some(isPageMutation)) scheduleLikesAutoMarkScan();
+    });
     try {
       likesAutoMarkObserver.observe(root, { childList: true, subtree: true });
       likesAutoMarkObservedRoot = root;
@@ -1663,7 +1731,7 @@
       if (button.classList.contains("igbb-likes-floating")) continue;
       const owner = commentButtonAnchors.get(button);
       if (!button.classList.contains("igbb-comment-floating") || !validCommentAnchor(owner)) {
-        button.remove();
+        removeBadge(button);
         continue;
       }
     }
@@ -1673,17 +1741,13 @@
     for (const button of Array.from(commentBadgeButtons)) {
       const owner = commentButtonAnchors.get(button);
       if (!owner || !button.isConnected) {
-        commentBadgeButtons.delete(button);
-        button.remove();
-      } else if (validCommentAnchor(owner)) {
-        positionButtonUnderMedia(owner.row, owner.media, button, owner.link.getAttribute("href") || "");
+        removeBadge(button);
       } else {
-        commentBadgeButtons.delete(button);
-        button.remove();
+        positionButtonUnderMedia(owner.row, owner.media, button, owner.link.getAttribute("href") || "");
       }
     }
     for (const button of Array.from(document.querySelectorAll(".igbb-add-btn.igbb-comment-floating"))) {
-      if (!commentBadgeButtons.has(button)) button.remove();
+      if (!commentBadgeButtons.has(button)) removeBadge(button);
     }
   }
 
@@ -1721,7 +1785,7 @@
       if (hasCommentSurface()) {
         let swept = false;
         let commentItems = full ? collectCommentItems() : collectPendingCommentItems();
-        if (!full && Date.now() - lastSweepAt > 1500) {
+        if (!full && !commentItems.length && !likesScanRoot && Date.now() - lastSweepAt > 1500) {
           // React renders rows in place, so the incremental roots can stay
           // empty while comments are visible. Sweep only the comment surface.
           const surface = document.querySelector('[role="dialog"], [aria-modal="true"]')
@@ -2233,6 +2297,8 @@
   const storageChangeListener = (changes, area) => {
     if (!alive || area !== "local") return;
     if (changes[BLOCK_LIST_KEY]) {
+      // Storage events can overtake message replies, including an older full list.
+      blockListRevision++;
       applyBlockList(changes[BLOCK_LIST_KEY].newValue || []);
     }
     if (changes[COMMENT_MODERATION_KEY]) {
@@ -2303,7 +2369,9 @@
   };
   document.addEventListener("click", onDocumentClick, true);
 
-  const observer = new MutationObserver((mutations) => {
+  const observer = new MutationObserver((records) => {
+    const mutations = records.filter(isPageMutation);
+    if (!mutations.length) return;
 
     if (observerPaused) {
 
@@ -2316,6 +2384,32 @@
     let relevant = false;
     let queued = 0;
     for (const mutation of mutations) {
+      if (mutation.type === "attributes") {
+        const link = mutation.target;
+        const button = likesButtonLinks.get(link) || avatarButtonByLink.get(link);
+        const owner = button?.isConnected
+          ? commentButtonAnchors.get(button) || likesButtonOwners.get(button)
+          : pendingProfileLinks.get(link);
+        if (!owner || !link.isConnected) continue;
+        const username = usernameFromHref(link.getAttribute("href"));
+        if (button?.isConnected && username === button.getAttribute(INJECTED_ATTR)) continue;
+        if (button?.isConnected) removeBadge(button);
+        likesButtonLinks.delete(link);
+        // Instagram can clear href for a while before binding the next account.
+        if (!username) {
+          pendingProfileLinks.set(link, owner);
+          continue;
+        }
+        pendingProfileLinks.delete(link);
+        if (owner.row) {
+          pendingCommentRoots.add(owner.row);
+          queued++;
+        } else {
+          likesScanRoot = owner.dialog;
+          relevant = true;
+        }
+        continue;
+      }
       for (const node of mutation.addedNodes || []) {
         if (node.nodeType !== 1) continue;
         if (node.matches?.(`.igbb-add-btn[${INJECTED_ATTR}], .igbb-avatar-wrap`)) continue;
@@ -2341,24 +2435,30 @@
         }
         // Queue every comment of a batch. Stopping at the first node left the
         // rest of a freshly rendered list without a badge.
-        if (node.closest?.('[role="dialog"], [aria-modal="true"]')) {
-          if (pendingCommentRoots.size >= 80) pendingCommentRoots.clear();
-          pendingCommentRoots.add(node.parentElement || node);
-          queued += 1;
-        } else if (node.matches?.("img, picture, li, article, section, dialog, [role='dialog'], [aria-modal='true']")
+        if (node.closest?.('[role="dialog"], [aria-modal="true"]')
+          || node.matches?.("img, picture, li, article, section, dialog, [role='dialog'], [aria-modal='true']")
           || node.querySelector?.("img, li")) {
-          if (pendingCommentRoots.size >= 80) pendingCommentRoots.clear();
-          pendingCommentRoots.add(node.matches?.("img, picture") ? node.parentElement : node);
+          pendingCommentRoots.add(node);
           queued += 1;
         }
-        if (queued >= 40) break;
+        if (queued >= 40 || pendingCommentRoots.size >= 80) {
+          pendingCommentRoots.clear();
+          commentFullScanPending = true;
+          break;
+        }
       }
-      if (queued >= 40) break;
+      if (commentFullScanPending && queued) break;
     }
 
     // A closed likes dialog can remove many nodes without adding any.
     // Release those references promptly rather than waiting for a scroll.
-    if (mutations.some((mutation) => mutation.removedNodes?.length)) {
+    let removedCommentNodes = false;
+    for (const mutation of mutations) {
+      for (const node of mutation.removedNodes || []) {
+        if (!releaseDetachedRows(node)) removedCommentNodes = true;
+      }
+    }
+    if (removedCommentNodes) {
       const gone = activeLikesDialog && (!activeLikesDialog.isConnected || !isVisible(activeLikesDialog));
       const activeDialogMutated = Boolean(
         activeLikesDialog?.isConnected &&
@@ -2387,12 +2487,9 @@
         if (likesButtonLinks.size) scheduleLikesReposition();
       }
     }
-    const removedCommentNodes = mutations.some((mutation) => mutation.removedNodes?.length);
     if (removedCommentNodes) scheduleCommentReposition();
-    if (likesAutoMarkEnabled && (queued || relevant || removedCommentNodes || mutations.some((mutation) => mutation.removedNodes?.length))) {
-      scheduleLikesAutoMarkScan();
-    }
     if (queued || relevant || removedCommentNodes) {
+      if (likesAutoMarkEnabled) scheduleLikesAutoMarkScan();
       if (isScrolling) {
         scrollPendingScan = true;
       } else {
@@ -2400,40 +2497,67 @@
       }
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ["href"] });
 
   function onScroll() {
     if (scrollEndTimer) clearTimeout(scrollEndTimer);
     isScrolling = true;
-    scheduleCommentReposition();
-    scheduleLikesReposition();
+    if (!badgeVisibilityObserver) {
+      scheduleCommentReposition();
+      scheduleLikesReposition();
+    }
     scrollEndTimer = setTimeout(() => {
       isScrolling = false;
       scrollEndTimer = 0;
+      // Inline links may not deliver a resize event. Retry only rows with no layout.
+      for (const button of pendingLikesLayout) positionLikesButton(button, likesButtonOwners.get(button).dialog);
       if (scrollPendingScan) {
         scrollPendingScan = false;
         scheduleCommentScan(false, false);
       }
       if (likesAutoMarkEnabled) scheduleLikesAutoMarkScan();
-      scheduleCommentReposition();
-      scheduleLikesReposition();
     }, 120);
   }
   document.addEventListener("scroll", onScroll, true);
   globalThis.addEventListener?.("scroll", onScroll, true);
 
-  // Avatars and rows finish rendering after the mutation batch. When such an
-  // image loads, rows that were skipped for missing layout get a second pass.
-  let fullRescanTimer = 0;
+  // An avatar can acquire its dimensions after its row was first scanned.
+  const pendingAvatarLoads = new Set();
+  let avatarLoadFrame = 0;
   const onImageLoad = (event) => {
-    if (!alive || isScrolling || fullRescanTimer) return;
     const image = event.target;
-    if (!(image instanceof Element) || image.tagName !== "IMG") return;
-    if (!image.closest?.('[role="dialog"], article')) return;
-    fullRescanTimer = setTimeout(() => {
-      fullRescanTimer = 0;
-      scheduleCommentScan(false, true);
-    }, 600);
+    if (!alive || !(image instanceof Element) || image.tagName !== "IMG") return;
+    if (!image.closest?.('[role="dialog"], [aria-modal="true"], article')) return;
+    pendingAvatarLoads.add(image);
+    if (avatarLoadFrame) return;
+    avatarLoadFrame = requestAnimationFrame(() => {
+      avatarLoadFrame = 0;
+      if (!alive) return;
+      for (const photo of pendingAvatarLoads) {
+        if (!photo.isConnected || !isCommentSizedMedia(photo)) continue;
+        const dialog = likesDialogOf(photo);
+        if (dialog) {
+          let row = photo.parentElement;
+          for (let depth = 0; row && row !== dialog && depth < 8; depth++, row = row.parentElement) {
+            const badge = row.querySelector(".igbb-likes-floating");
+            if (!badge) continue;
+            if (row.querySelectorAll("img").length === 1) positionLikesButton(badge, dialog);
+            break;
+          }
+          continue;
+        }
+        const button = avatarButtonByMedia.get(photo);
+        const owner = commentButtonAnchors.get(button);
+        if (button?.isConnected && owner) {
+          positionButtonUnderMedia(owner.row, photo, button);
+          continue;
+        }
+        const link = photo.closest('a[href^="/"]');
+        const row = link ? findModernCommentRow(link) : findModernDetachedCommentRow(photo);
+        if (row) processCommentItem(row);
+      }
+      pendingAvatarLoads.clear();
+    });
   };
   document.addEventListener("load", onImageLoad, true);
   const onResize = () => {
@@ -2445,6 +2569,10 @@
     if (!alive) return;
     alive = false;
     observer.disconnect?.();
+    badgeVisibilityObserver?.disconnect();
+    likesLayoutObserver?.disconnect();
+    pendingLikesLayout.clear();
+    commentBadgeButtons.clear();
     document.removeEventListener?.("igbb-debug", onDebug);
     document.removeEventListener?.("click", onDocumentClick, true);
     document.removeEventListener?.("scroll", onScroll, true);
@@ -2456,7 +2584,8 @@
     for (const timer of pendingTimers) clearTimeout(timer);
     pendingTimers.clear();
     if (scrollEndTimer) clearTimeout(scrollEndTimer);
-    if (fullRescanTimer) clearTimeout(fullRescanTimer);
+    if (avatarLoadFrame) globalThis.cancelAnimationFrame?.(avatarLoadFrame);
+    pendingAvatarLoads.clear();
     if (likesDialogRepairTimer) clearTimeout(likesDialogRepairTimer);
     likesDialogRepairTimer = 0;
     if (likesRepositionFrame) globalThis.cancelAnimationFrame?.(likesRepositionFrame);

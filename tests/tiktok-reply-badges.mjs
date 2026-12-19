@@ -229,7 +229,8 @@ function buildModalThread() {
   return { body, topContent, replyContents };
 }
 
-function loadBlocker(body, observers) {
+function loadBlocker(body, observers, getBlockList = async () => []) {
+  let onChanged;
   const document = {
     body,
     documentElement: { setAttribute() {} },
@@ -240,8 +241,11 @@ function loadBlocker(body, observers) {
   };
   const browser = {
     storage: {
-      local: { get: async (defaults) => ({ ...(defaults || {}) }), set: async () => {} },
-      onChanged: { addListener: () => {} },
+      local: {
+        get: async (key) => key === "blockList" ? { blockList: await getBlockList() } : { ...key },
+        set: async () => {},
+      },
+      onChanged: { addListener: (listener) => { onChanged = listener; } },
     },
     runtime: { sendMessage: async () => ({}), onMessage: { addListener: () => {} } },
   };
@@ -275,6 +279,7 @@ function loadBlocker(body, observers) {
   vm.runInNewContext(fs.readFileSync(`${root}/content/tiktok-blocker.js`, "utf8"), context, {
     filename: "content/tiktok-blocker.js",
   });
+  return (newValue) => onChanged({ blockList: { newValue } }, "local");
 }
 
 async function testModalRepliesGetTheirOwnBadge() {
@@ -308,5 +313,42 @@ async function testModalRepliesGetTheirOwnBadge() {
   );
 }
 
+async function testSharedListUpdates() {
+  const { body } = buildModalThread();
+  const instagram = Array.from({ length: 145 }, (_, i) => ({ platform: "instagram", username: "u" + i }));
+  const selected = { platform: "tiktok", username: "reply_one" };
+  let entries = [...instagram, selected];
+  let reads = 0;
+  const change = loadBlocker(body, [], async () => { reads++; return entries; });
+  await flush();
+  const marked = () => body.querySelectorAll(".ttbb-added").map((button) => button.getAttribute("data-ttbb-btn"));
+  assert.deepEqual(marked(), ["reply_one"]);
+  const initialReads = reads;
+  entries = [...entries, { platform: "instagram", username: "top_user" }];
+  change(entries);
+  await flush();
+  assert.equal(reads, initialReads, "an Instagram plus must not re-read storage for every TikTok badge");
+  assert.equal(initialReads, 1, "all mounted badges share the first read");
+  assert.deepEqual(marked(), ["reply_one"]);
+  change([...instagram, { platform: "tiktok", username: "reply_two" }]);
+  assert.deepEqual(marked(), ["reply_two"]);
+  change(undefined);
+  assert.deepEqual(marked(), []);
+  assert.equal(reads, 1);
+}
+
+async function testSlowInitialRead() {
+  const { body } = buildModalThread();
+  let finish;
+  const slow = new Promise((resolve) => { finish = resolve; });
+  const change = loadBlocker(body, [], () => slow);
+  change([{ platform: "tiktok", username: "reply_two" }]);
+  finish([{ platform: "tiktok", username: "reply_one" }]);
+  await flush();
+  assert.deepEqual(body.querySelectorAll(".ttbb-added").map((button) => button.getAttribute("data-ttbb-btn")), ["reply_two"]);
+}
+
 await testModalRepliesGetTheirOwnBadge();
+await testSharedListUpdates();
+await testSlowInitialRead();
 console.log("TikTok reply badge regression: PASS");
