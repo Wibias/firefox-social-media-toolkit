@@ -35,6 +35,26 @@ test("empty queue does not check or request permission", async () => {
   assert.match(run.ctx.blockerStatus.textContent, /Blockliste ist leer/);
 });
 
+test("late list reads cannot replace the current platform or its newer list", async () => {
+  const reads = [], rendered = [];
+  const ctx = vm.createContext({
+    activePlatform: "x", renderBlockList: value => rendered.push(value),
+    getPlatformBlockList: () => new Promise(resolve => reads.push(resolve))
+  });
+  const start = popup.indexOf("let listRead =");
+  vm.runInContext(popup.slice(start, popup.indexOf("let jobRead", start)), ctx);
+  const old = ctx.refreshBlockList();
+  ctx.activePlatform = "instagram";
+  const first = ctx.refreshBlockList();
+  const last = ctx.refreshBlockList();
+  reads[2](["current"]);
+  await last;
+  reads[1](["stale"]);
+  reads[0](["other platform"]);
+  await Promise.all([old, first]);
+  assert.deepEqual(rendered, [["current"]]);
+});
+
 test("missing or revoked permission presents the separate access control without sending a job", async () => {
   const run = setup({ users: ["fixture"] });
   await run.run();

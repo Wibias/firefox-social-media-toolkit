@@ -31,12 +31,23 @@ with sync_playwright() as pw:
     page.add_script_tag(content='((location)=>{'+source+'})(fixtureLocation)')
     page.locator('.igsv-all').wait_for()
     assert page.evaluate('calls.length')==0
+    page.evaluate('''() => {
+      window.gridTakeovers = 0;
+      const tiles = document.getElementById("tiles");
+      new MutationObserver(() => {
+        if (tiles.classList.contains("igsv-grid")) gridTakeovers++;
+      }).observe(tiles, {attributes:true, attributeFilter:["class"]});
+    }''')
     page.locator('.igsv-all').click()
     page.wait_for_function("calls.some(c=>c.kind==='post' && c.during)", timeout=6000)
     page.evaluate('addTile(3)')
     page.wait_for_function("calls.some(c=>c.i===3 && c.during)", timeout=9000)
     page.wait_for_function("!document.querySelector('.igsv-overlay')",timeout=15000)
     page.wait_for_function("document.querySelector('.igsv-count')?.textContent.includes('Views 3/4')",timeout=6000)
+    assert page.evaluate('gridTakeovers') == 0, "bulk loading switched the native grid"
+    assert page.locator('.igsv-grid, .igsv-item').count() == 0
+    page.locator('[data-sort=views]').click()
+    page.wait_for_function("document.querySelectorAll('.igsv-view-badge').length===4")
     def tile(i): return page.locator('.fixture').filter(has=page.locator(f'a[href$="/{codes[i]}/"]'))
     for i,expected in [(0,'Views: 1.234'),(1,'Views: 0'),(2,'Views: n/v'),(3,'Views: 9.876')]:
         t=tile(i); t.hover(); badge=t.locator('.igsv-view-badge')

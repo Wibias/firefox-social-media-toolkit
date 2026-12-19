@@ -2,6 +2,7 @@
 
 const JOB_KEY_PREFIX = "smb-job:";
 const BLOCK_LIST_KEY = "blockList";
+const LIKES_AUTO_MARK_KEY = "instagramLikesAutoMark";
 const FAST_MODE_KEY = "blockerFastMode";
 const ALARM_NAME = "smb-job-tick";
 const JOB_SESSION_KEY = "smbJobSessionId";
@@ -87,24 +88,57 @@ function serializeJob(platform, operation) {
   state.mutations = result.catch(() => {});
   return result;
 }
-function mutateBlockList(platform, username, operation) {
+function serializeList(operation) {
+  const result = listMutationQueue.then(operation);
+  listMutationQueue = result.catch(() => {});
+  return result;
+}
+
+// Acquire the platform lock before the shared list lock, as applyResult does.
+function editBlockList(platform, username, operation) {
+  return serializeJob(platform, async () => {
+    const job = operation === "add" ? null : await getJob(platform);
+    let changedJob = null;
+    if (job?.status === "running" && (operation === "clear" || job.queue.includes(username))) {
+      job.queue = operation === "clear" ? [] : job.queue.filter(name => name !== username);
+      job.currentUsername = job.queue[0] ?? null;
+      job.updatedAt = Date.now();
+      if (!job.queue.length || job.processingUsername === username) {
+        job.status = "stopped";
+        job.lastMessage = job.processingUsername
+          ? "Gestoppt. Eine bereits gesendete Anfrage kann noch abgeschlossen werden."
+          : "Keine weiteren Accounts vorgemerkt.";
+        job.processingUsername = null;
+        job.processingStartedAt = null;
+      }
+      changedJob = job;
+    }
+    const next = await mutateBlockList(platform, username, operation, changedJob);
+    if (changedJob?.status === "stopped") await clearJobAlarm(platform);
+    return next;
+  });
+}
+
+function mutateBlockList(platform, username, operation, changedJob = null) {
   if (!Object.hasOwn(CONTENT_SCRIPT_FILES, platform) ||
       !["add", "remove", "clear"].includes(operation) ||
       (operation !== "clear" && (typeof username !== "string" || !username || username.length > 256))) {
     return Promise.reject(new Error("Invalid block list mutation"));
   }
-  const result = listMutationQueue.then(async () => {
+  return serializeList(async () => {
     const entries = await getAllBlockEntries();
     const matches = (entry) => entry?.platform === platform && entry.username === username;
     let next = entries;
     if (operation === "clear") next = entries.filter(entry => entry?.platform !== platform);
     else if (operation === "remove") next = entries.filter(entry => !matches(entry));
     else if (!entries.some(matches)) next = [...entries, { platform, username }];
-    if (next !== entries) await browser.storage.local.set({ [BLOCK_LIST_KEY]: next });
+    if (next !== entries || changedJob) {
+      const changes = { [BLOCK_LIST_KEY]: next };
+      if (changedJob) changes[JOB_KEY_PREFIX + platform] = changedJob;
+      await browser.storage.local.set(changes);
+    }
     return next;
   });
-  listMutationQueue = result.catch(() => {});
-  return result;
 }
 
 const BLOCK_LIST_ADD_MANY_LIMIT = 50;
@@ -127,20 +161,28 @@ function normalizeBlockListUsernames(usernames) {
   return normalized;
 }
 
+let collectionGeneration = 0;
+function setLikesAutoMark(enabled) {
+  // Cancel pending batches synchronously, including a quick off/on sequence.
+  if (!enabled) collectionGeneration++;
+  return serializeList(() => browser.storage.local.set({ [LIKES_AUTO_MARK_KEY]: enabled }));
+}
+
 function addManyToBlockList(platform, usernames) {
   if (platform !== "instagram") return Promise.reject(new Error("Invalid block list batch"));
   const normalized = normalizeBlockListUsernames(usernames);
   if (!normalized) return Promise.reject(new Error("Invalid block list batch"));
-  const result = listMutationQueue.then(async () => {
-    const entries = await getAllBlockEntries();
+  const generation = collectionGeneration;
+  return serializeList(async () => {
+    const stored = await browser.storage.local.get([BLOCK_LIST_KEY, LIKES_AUTO_MARK_KEY]);
+    const entries = stored[BLOCK_LIST_KEY] || [];
+    if (generation !== collectionGeneration || stored[LIKES_AUTO_MARK_KEY] !== true) return entries;
     const existing = new Set(entries.filter((entry) => entry?.platform === platform).map((entry) => String(entry.username || "").toLowerCase()));
     const additions = normalized.filter((username) => !existing.has(username)).map((username) => ({ platform, username }));
     const next = additions.length ? [...entries, ...additions] : entries;
     if (next !== entries) await browser.storage.local.set({ [BLOCK_LIST_KEY]: next });
     return next;
   });
-  listMutationQueue = result.catch(() => {});
-  return result;
 }
 
 function isInstagramContentSender(sender) {
@@ -468,6 +510,8 @@ async function processQueue(platform) {
         if (current?.status === "running") await scheduleNext(platform, Math.max(250, (current.retryNotBefore ?? 0) - Date.now()));
         return;
       }
+      // A user may have removed later entries while this request was in flight.
+      job.queue = current.queue;
       // Instagram holds the whole account on feedback_required. The session API is dead
       // for now, so keep the queue alive by clicking through the profile menu instead.
       if (
@@ -532,9 +576,9 @@ async function processQueue(platform) {
 }
 
 function startJob(platform, usernames, delayMs, initiatingTabId, existingOnly = false) {
-  return serializeJob(platform, () => startJobLocked(platform, usernames, delayMs, initiatingTabId, existingOnly));
+  return serializeJob(platform, () => startJobLocked(platform, usernames, delayMs, initiatingTabId, { existingOnly }));
 }
-async function startJobLocked(platform, usernames, delayMs, initiatingTabId, existingOnly = false) {
+async function startJobLocked(platform, usernames, delayMs, initiatingTabId, { existingOnly, retry = false } = {}) {
   if (!Object.hasOwn(CONTENT_SCRIPT_FILES, platform)) throw new Error("Unbekannte Plattform.");
   if (!Array.isArray(usernames) || !usernames.length ||
       usernames.some(name => typeof name !== "string" || !name.trim() || name.length > 256)) {
@@ -544,6 +588,12 @@ async function startJobLocked(platform, usernames, delayMs, initiatingTabId, exi
   const existing = await getJob(platform);
   if (existing?.status === "running" || queueStates.get(platform).running) {
     throw new Error("Auf dieser Plattform läuft bereits ein Job.");
+  }
+  const entries = await getAllBlockEntries();
+  const listed = new Set(entries.filter(entry => entry?.platform === platform).map(entry => entry.username));
+  const queue = [...new Set(usernames)];
+  if ((!retry && queue.length !== listed.size) || queue.some(name => !listed.has(name))) {
+    throw new Error("Die Blockliste hat sich geändert. Bitte prüfen und erneut starten.");
   }
   const sessionId = await ensureJobSession();
   if (!sessionId) throw new Error("Firefox-Sitzung kann nicht sicher gebunden werden.");
@@ -560,7 +610,7 @@ async function startJobLocked(platform, usernames, delayMs, initiatingTabId, exi
     mode: "api",
     modeSwitchedAt: null,
     delayMs,
-    queue: [...new Set(usernames)],
+    queue,
     retryNotBefore: existing?.retryNotBefore ?? 0,
     stats: { total: 0, blocked: 0, alreadyBlocked: 0, errors: 0, skipped: 0 },
     currentUsername: usernames[0],
@@ -868,8 +918,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
       }
     })();
   }
+  if (message.type === "set-likes-auto-mark") {
+    if (sender?.url !== browser.runtime.getURL("popup/popup.html") || typeof message.enabled !== "boolean") return undefined;
+    return setLikesAutoMark(message.enabled);
+  }
   if (message.type === "block-list-mutate") {
-    return mutateBlockList(message.platform, message.username, message.operation);
+    return editBlockList(message.platform, message.username, message.operation);
   }
   if (message.type === "block-list-add-many") {
     if (message.platform !== "instagram" || !isInstagramContentSender(sender)) return undefined;
@@ -883,11 +937,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
       if (job?.platform !== message.platform || !job.results?.some(row => row.type === "error" && row.username === message.username)) {
         throw new Error("Kein fehlgeschlagener Eintrag für diesen Account.");
       }
-      const list = await getAllBlockEntries();
-      if (!list.some(row => row.platform === message.platform && row.username === message.username)) {
-        throw new Error("Der Account steht nicht mehr auf der Blockliste.");
-      }
-      return startJobLocked(message.platform,[message.username],message.delayMs,message.initiatingTabId);
+      return startJobLocked(message.platform, [message.username], message.delayMs, message.initiatingTabId, { retry: true });
     });
   }
   if (["start-job", "start-all-jobs", "stop-job"].includes(message.type)) {

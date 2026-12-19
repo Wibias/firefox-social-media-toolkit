@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.3 (release candidate)
+
+- Check Instagram's current likes collection setting before adding a batch. Turning it off cancels pending batches and retries. Manual buttons remain available.
+- Follow manual list removals in running moderation queues and reject starts from outdated lists. Clearing a list or removing an in-flight account stops that platform's job. A sent request can still finish.
+- Ignore outdated list reads after a platform switch in the popup.
+- Keep Instagram's native grid in place throughout bulk loading in Newest / All. The Views sort still shows counts on hover.
+
 ## 2.12.2 (release candidate)
 
 - Keep the automatic likes collection switch usable while a blocking job is running, so newly collected accounts can be stopped immediately.

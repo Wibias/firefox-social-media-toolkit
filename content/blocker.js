@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_SCRIPT_REVISION = 73;
+  const CONTENT_SCRIPT_REVISION = 74;
   if (globalThis.__SMB_IG_API_V2__ === CONTENT_SCRIPT_REVISION) return;
   // A content-script repair may reinject this file into an existing tab.
   // Stop the previous revision before starting new observers/listeners.
@@ -132,6 +132,7 @@
   let commentModerationLoading = null;
   let likesAutoMarkEnabled = false;
   let likesAutoMarkLoading = null;
+  let likesCollectionGeneration = 0;
   let likesAutoMarkScanTimer = 0;
   let likesAutoMarkScanQueued = false;
   let likesAutoMarkObserver = null;
@@ -153,7 +154,7 @@
   const attemptedRows = new WeakSet();
   const likesButtonLinks = new Map();
   const likesButtonOwners = new WeakMap();
-  const seenLikesRows = new WeakMap();
+  let seenLikesRows = new WeakMap();
   let likesLayerHost = null;
   let likesRepositionFrame = 0;
   let likesDialogRepairTimer = 0;
@@ -291,16 +292,17 @@
 
   function ensureLikesAutoMarkLoaded() {
     if (!likesAutoMarkLoading) {
+      const generation = likesCollectionGeneration;
       likesAutoMarkLoading = Promise.resolve(
         browser.storage.local.get({ [LIKES_AUTO_MARK_KEY]: false })
       )
         .then((stored) => {
-          if (!alive) return likesAutoMarkEnabled;
+          if (!alive || generation !== likesCollectionGeneration) return likesAutoMarkEnabled;
           likesAutoMarkEnabled = !LIKES_AUTOMARK_DISABLED && stored?.[LIKES_AUTO_MARK_KEY] === true;
           return likesAutoMarkEnabled;
         })
         .catch(() => {
-          likesAutoMarkEnabled = false;
+          if (generation === likesCollectionGeneration) likesAutoMarkEnabled = false;
           return likesAutoMarkEnabled;
         });
     }
@@ -327,7 +329,7 @@
       scope.querySelectorAll("[" + LIKES_AUTO_MARK_ATTR + "]").forEach((row) => {
         try { row.removeAttribute?.(LIKES_AUTO_MARK_ATTR); } catch { /* ignore */ }
       });
-      // WeakMap has no clear method. Entries disappear with their React rows.
+      seenLikesRows = new WeakMap();
     } catch { /* ignore */ }
   }
 
@@ -357,19 +359,23 @@
       return;
     }
     for (const username of usernames) likesAutoAddPending.delete(username);
+    const generation = likesCollectionGeneration;
+    const isCurrent = () => alive && likesAutoMarkEnabled && generation === likesCollectionGeneration;
     likesAutoAddInFlight = (async () => {
       try {
         await ensureBlockListLoaded();
         const stillMissing = usernames.filter((username) => !instagramBlockList.has(username));
-        if (!alive || !likesAutoMarkEnabled || !stillMissing.length) return;
+        if (!isCurrent() || !stillMissing.length) return;
         const entries = await browser.runtime.sendMessage({
           type: "block-list-add-many",
           platform: "instagram",
           usernames: stillMissing,
         });
+        if (!isCurrent()) return;
         if (!Array.isArray(entries)) throw new Error("Block list batch add failed");
         applyBlockList(entries);
       } catch {
+        if (!isCurrent()) return;
         for (const username of usernames) likesAutoAddPending.add(username);
         likesAutoAddBackoffUntil = Date.now() + 2000;
       } finally {
@@ -398,6 +404,7 @@
   }
 
   function cancelLikesAutoAdd() {
+    likesAutoAddBackoffUntil = 0;
     clearTimeout(likesAutoAddTimer);
     likesAutoAddTimer = 0;
     likesAutoAddPending.clear();
@@ -2240,6 +2247,7 @@
       }
     }
     if (changes[LIKES_AUTO_MARK_KEY]) {
+      likesCollectionGeneration++;
       likesAutoMarkEnabled = !LIKES_AUTOMARK_DISABLED && changes[LIKES_AUTO_MARK_KEY].newValue === true;
       if (!likesAutoMarkEnabled) {
         cancelLikesAutoAdd();

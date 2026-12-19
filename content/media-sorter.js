@@ -906,7 +906,7 @@
     ensureBar();
 
     if (loading) {
-      ensureGridClasses();
+      if (!api.isNativeOrder(settings)) ensureGridClasses();
       const items = collectItems();
       updateBar(items);
       void loadMetricValues(items);
