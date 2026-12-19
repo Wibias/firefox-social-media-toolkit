@@ -31,7 +31,6 @@ with sync_playwright() as pw:
     page.add_script_tag(content='((location)=>{'+source+'})(fixtureLocation)')
     page.locator('.igsv-all').wait_for()
     assert page.evaluate('calls.length')==0
-    # Even during pagination, newest/all must never take over native rows.
     page.evaluate('''() => {
       window.gridTakeovers = 0;
       const tiles = document.getElementById("tiles");

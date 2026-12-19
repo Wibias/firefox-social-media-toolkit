@@ -94,7 +94,6 @@ function serializeList(operation) {
   return result;
 }
 
-// A manual removal also withdraws the item from the platform's job.
 // Acquire the platform lock before the shared list lock, as applyResult does.
 function editBlockList(platform, username, operation) {
   return serializeJob(platform, async () => {
