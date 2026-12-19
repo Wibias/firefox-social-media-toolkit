@@ -19,7 +19,7 @@ with sync_playwright() as pw:
     page.on('pageerror',lambda e: errors.append(str(e)))
     # Real browser DOM, but extension APIs and navigation are mocked/static.
     html=(root/'media-viewer/popup/popup.html').read_text('utf8')
-    for rel in ['../lib/site-settings.js','../lib/blob-image-utils.js','popup.js']:
+    for rel in ['../../lib/platform-detect.js','../lib/site-settings.js','../lib/blob-image-utils.js','popup.js']:
         code=(root/'media-viewer/popup'/rel).read_text('utf8')
         html=html.replace(f'<script src="{rel}"></script>',f'<script>{code}</script>')
     html=html.replace('<link rel="stylesheet" href="popup.css">','<style>'+(root/'media-viewer/popup/popup.css').read_text('utf8')+'</style>')
@@ -29,6 +29,8 @@ with sync_playwright() as pw:
     assert '../media-viewer/popup/popup.html' in (root/'popup/popup.html').read_text('utf8')
     page.locator('#tiktok-early-tracing').wait_for(state='attached')
     assert not page.locator('#tiktok-early-tracing').is_checked()
+    page.get_by_text('Viewer is off for this domain.',exact=True).wait_for()
+    page.locator('.advanced-media summary').click()
     page.locator('label[for="tiktok-early-tracing"] .toggle-switch').click()
     page.get_by_text('TikTok tracing updated. Reload TikTok to apply.',exact=True).wait_for()
     assert page.evaluate('JSON.parse(sessionMock.getItem("mock-state")).viewerTikTokEarlyTracing') is True

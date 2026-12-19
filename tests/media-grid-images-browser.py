@@ -16,6 +16,11 @@ with sync_playwright() as pw:
     page.add_style_tag(path=str(root/'content/media-sorter.css'))
     page.add_script_tag(path=str(root/'lib/grid-sort.js'))
     page.add_script_tag(content='((location)=>{'+(root/'content/media-sorter.js').read_text()+'})({pathname:"/test_profile/"});')
+    # "Newest + all" deliberately uses the site's native rows. Exercise
+    # the explicit grid with a photo filter applied to these four photos.
+    page.locator('[data-filter=photo]').wait_for()
+    assert page.locator('.igsv-grid, .igsv-item').count() == 0
+    page.locator('[data-filter=photo]').click()
     page.wait_for_function("document.querySelectorAll('.igsv-item').length===4")
     def verify(expected):
         page.wait_for_function('''expected => [...document.querySelectorAll('.igsv-item')].sort((a,b)=>Number(a.style.order)-Number(b.style.order)).map(x=>x.querySelector('a').getAttribute('href').split('/')[2]).join()===expected.join()''',arg=expected)

@@ -885,6 +885,32 @@ async function run() {
     false,
     "auto-collection off must not add manually badged likers to the block list"
   );
+  // A failed request from a previous collection session must not be retried
+  // after disabling and re-enabling, even while the dialog itself survives.
+  const send = browser.runtime.sendMessage;
+  let rejectBatch;
+  browser.runtime.sendMessage = message => {
+    if (message.type === "block-list-add-many" && message.usernames.includes("old_batch")) {
+      return new Promise((_, reject) => { rejectBatch = reject; });
+    }
+    return send(message);
+  };
+  const oldRow = makeLikesRow("old_batch", 250);
+  storageListeners[0]({ instagramLikesAutoMark: { oldValue: false, newValue: true } }, "local");
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(typeof rejectBatch, "function", "visible row is queued while enabled");
+  oldRow.remove();
+  storageListeners[0]({ instagramLikesAutoMark: { oldValue: true, newValue: false } }, "local");
+  browser.runtime.sendMessage = send;
+  rejectBatch(new Error("delayed failure"));
+  await flush();
+  storageListeners[0]({ instagramLikesAutoMark: { oldValue: false, newValue: true } }, "local");
+  makeLikesRow("current_batch", 250);
+  context.__SMB_IG_FORCE_SCAN__();
+  await new Promise(resolve => setTimeout(resolve, 2600));
+  assert.equal(blockList.some(entry => entry.username === "current_batch"), true);
+  assert.equal(blockList.some(entry => entry.username === "old_batch"), false, "cancelled batch stays cancelled");
   likesModal.remove();
 
   // Content script repair must not create a second live observer. Loading the
@@ -896,10 +922,13 @@ async function run() {
   vm.runInNewContext(source, context, { filename: "content/blocker.js (same revision)" });
   assert.equal(context.__SMB_IG_TEARDOWN__, teardown, "same-revision injection must be a no-op");
   assert.equal(body.querySelectorAll('.igbb-comment-floating').length, beforeReinject);
-  const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = 72;", "const CONTENT_SCRIPT_REVISION = 73;");
+  const revision = context.__SMB_IG_API_V2__;
+  const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = " + revision + ";",
+    "const CONTENT_SCRIPT_REVISION = " + (revision + 1) + ";");
   vm.runInNewContext(upgraded, context, { filename: "content/blocker.js (upgrade)" });
   await flush();
-  assert.equal(context.__SMB_IG_API_V2__, 73, "upgraded script must initialize once");
+  assert.equal(context.__SMB_IG_API_V2__, revision + 1, "upgraded script must initialize once");
+  assert.notEqual(context.__SMB_IG_TEARDOWN__, teardown, "the newer script replaced the old instance");
   assert.equal(
     body.querySelectorAll('.igbb-comment-floating').length,
     beforeReinject,

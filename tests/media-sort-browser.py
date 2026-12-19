@@ -26,13 +26,19 @@ with sync_playwright() as pw:
     order([D,C,B,A])
     assert page.locator('#root.igsv-grid > .igsv-row').count()==2
     assert page.locator('#row1.igsv-grid').count()==0
-    page.locator('[data-sort=newest]').click(); order([A,B,C,D])
+    page.locator('[data-sort=newest]').click()
+    page.wait_for_function("!document.querySelector('.igsv-grid, .igsv-row, .igsv-item, [data-igsv-ordered]')")
+    assert page.locator('#root a').evaluate_all("links => links.map(a=>a.getAttribute('href').split('/')[2])") == [A,C,B,D]
+    assert page.locator('#root [style*="order"]').count() == 0
+    page.locator('[data-filter=photo]').click()
+    order([A,B,C,D])
     # Reusing a tile with a new href must change its position without new nodes.
     page.locator(f'a[href="/p/{C}/"]').evaluate('(a,c)=>a.setAttribute("href","/p/"+c+"/")', A)
     page.locator('#row1 > div:first-child a').evaluate('(a,c)=>a.setAttribute("href","/p/"+c+"/")', C)
     order([A,B,C,D])
     # Embedded data, zero and unknown remain distinct. Metadata arrives late.
     page.locator('[data-sort=likes]').click()
+    page.locator('[data-filter=all]').click()
     page.evaluate('''data=>{const s=document.createElement('script');s.type='application/json';s.textContent=JSON.stringify(data);document.body.append(s)}''', {'items':[{'code':A,'like_count':2,'comment_count':5,'play_count':100},{'shortcode':B,'like_count':25,'comment_count':0,'video_view_count':50},{'code':C,'like_count':0,'comment_count':20}]})
     order([B,A,C,D]); assert '3/4 mit Wert' in page.locator('.igsv-count').inner_text()
     page.locator('[data-sort=comments]').click(); order([C,A,B,D])

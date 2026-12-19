@@ -13,6 +13,7 @@ A Firefox extension for social-media moderation, media sorting and viewing.
 - Instagram, X and TikTok: optional local comment screening that only flags comments with possible insults, threats, hate speech or spam. It never blocks or reports automatically and can be turned off in the popup.
 - Media Viewer: inspect supported images and videos on explicitly enabled sites; optional all-websites mode.
 - Shared popup, settings migration and user-controlled cancellation.
+- Switching off Instagram likes collection cancels pending batches and retries. Removing a pending account also withdraws it from a running queue. Removing an account already being processed stops the job on that platform.
 
 Moderation requests use the account in the selected Firefox browsing context. Check the account and queue before starting. Cookie changes may stop an active job; review the account before restarting. Already-dispatched requests cannot always be cancelled.
 
@@ -64,4 +65,4 @@ The versioned XPI and SHA-256 checksum are written to `dist/`. The builder reads
 
 ## Release status and licensing
 
-Version 2.12.2 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.
+Version 2.12.3 is a release candidate. See the [CI runs](https://github.com/Wibias/firefox-social-media-toolkit/actions) for native regression and package verification. Live Firefox testing, signing and final privacy/provenance review remain outstanding. The project's original code is licensed under [MIT](LICENSE). Separately licensed third-party material retains its applicable license. Public source availability is not approval of a packaged release.

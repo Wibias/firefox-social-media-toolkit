@@ -164,6 +164,7 @@ function setRunningUi(isRunning) {
 }
 
 function renderBlockList(list) {
+  const platform = activePlatform;
   blockListEl.innerHTML = "";
   emptyListEl.hidden = list.length > 0;
   clearBtn.hidden = list.length === 0;
@@ -180,6 +181,7 @@ function renderBlockList(list) {
     removeBtn.title = "Entfernen";
     removeBtn.setAttribute("aria-label", "@" + username + " entfernen");
     removeBtn.addEventListener("click", async () => {
+      if (platform !== activePlatform) return;
       await removeFromBlockList(username);
       await refreshBlockList();
     });
@@ -257,8 +259,12 @@ function renderJob(job) {
   setRunningUi(false);
 }
 
+let listRead = 0;
 async function refreshBlockList() {
-  renderBlockList(await getPlatformBlockList());
+  const readId = ++listRead;
+  const platform = activePlatform;
+  const list = await getPlatformBlockList(platform);
+  if (readId === listRead && platform === activePlatform) renderBlockList(list);
 }
 
 let jobRead = 0;
@@ -489,7 +495,12 @@ commentModerationSaveBtn?.addEventListener("click", () => {
   void saveCommentModerationTerms();
 });
 likesAutoMarkEnabledEl?.addEventListener("change", async () => {
-  await browser.storage.local.set({ [LIKES_AUTO_MARK_KEY]: likesAutoMarkEnabledEl.checked === true });
+  try {
+    await browser.runtime.sendMessage({ type: "set-likes-auto-mark", enabled: likesAutoMarkEnabledEl.checked });
+  } catch {
+    await loadLikesAutoMarkSetting();
+    blockerStatus.textContent = "Likes-Einstellung konnte nicht gespeichert werden.";
+  }
 });
 
 clearBtn.addEventListener("click", async () => {
@@ -592,6 +603,9 @@ delayEl.addEventListener("change", async () => {
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes[BLOCK_LIST_KEY]) refreshBlockList();
+  if (changes[LIKES_AUTO_MARK_KEY] && likesAutoMarkEnabledEl) {
+    likesAutoMarkEnabledEl.checked = changes[LIKES_AUTO_MARK_KEY].newValue === true;
+  }
   if (Object.keys(changes).some(key => key.startsWith(JOB_KEY_PREFIX))) {
     void refreshBlockerJob();
   }

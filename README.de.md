@@ -17,6 +17,7 @@ Voraussetzung: Firefox Desktop 142 oder neuer. Android wird nicht unterstützt.
 - Ein Popup: Instagram > Bulk Blocker / Media Sorter, X > Bulk Blocker, TikTok > Bulk Blocker / Auto-Liker, Twitch > Bulk Blocker.
 - Das Popup startet auf der Plattform des aktiven Tabs; außerhalb der vier Seiten auf dem zuletzt geöffneten Bereich.
 - Fehlt beim Start der Blockierung ein Tab der Zielseite, wird die Seite inaktiv im Hintergrund geöffnet.
+- Beim Ausschalten der Likes-Sammlung verfallen wartende Einträge und Wiederholungen. Entfernte Accounts entfallen auch in laufenden Warteschlangen. Wird der gerade bearbeitete Account entfernt, stoppt der Auftrag dieser Plattform. Eine bereits gesendete Anfrage kann noch abgeschlossen werden.
 
 ## Installation und Upgrade
 

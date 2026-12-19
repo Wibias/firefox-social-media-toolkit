@@ -906,7 +906,8 @@
     ensureBar();
 
     if (loading) {
-      ensureGridClasses();
+      // Pagination must respect the same native-order guard as apply().
+      if (!api.isNativeOrder(settings)) ensureGridClasses();
       const items = collectItems();
       updateBar(items);
       void loadMetricValues(items);

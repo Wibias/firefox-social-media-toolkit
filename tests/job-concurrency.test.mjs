@@ -7,8 +7,9 @@ const source = await readFile(new URL('../background.js',import.meta.url),'utf8'
 const platforms = await readFile(new URL('../lib/platform-detect.js',import.meta.url),'utf8');
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};}
-async function setup(){
-  const state={blockList:[]}, session={}, requests=[], alarms=[], cookieQueries=[], listeners=[];
+async function setup(lists = {}){
+  const blockList = Object.entries(lists).flatMap(([platform, names]) => names.map(username => ({ platform, username })));
+  const state={blockList}, session={}, requests=[], alarms=[], cookieQueries=[], listeners=[];
   const event=()=>({addListener(){}});
   const authCookie={name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
   const instagramCookie={name:"sessionid",domain:".instagram.com",storeId:"firefox-container-1",path:"/",value:"ig-fixture",sameSite:"lax"};
@@ -26,13 +27,13 @@ async function setup(){
   return {state,session,requests,alarms,run,waitFor,cookieQueries,receive:(message,sender)=>listeners[0](message,sender)};
 }
 test('stop while API call pending never resurrects job or removes queued username',async()=>{
-  const e=await setup();await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000,7)');
+  const e=await setup({x:["beta"]});await e.run('mutateBlockList("x","alpha","add")');await e.run('startJob("x",["alpha","beta"],1000,7)');
   const running=e.run('processQueue("x")');await e.waitFor(1);await e.run('stopJob("x")');
   const stopped=structuredClone(e.state["smb-job:x"]);e.requests[0].resolve({type:'blocked',message:'late'});await running;
-  assert.deepEqual(e.state["smb-job:x"],stopped);assert.equal(e.state['smb-job:x'].status,'stopped');assert.equal(e.state.blockList.length,1);
+  assert.deepEqual(e.state["smb-job:x"],stopped);assert.equal(e.state['smb-job:x'].status,'stopped');assert.deepEqual(e.state.blockList.map(row => row.username), ["beta", "alpha"]);
 });
 test("different platforms dispatch independently, while a second job on the same platform is rejected", async () => {
-  const e=await setup();
+  const e=await setup({instagram:["alpha"],twitch:["beta"]});
   await Promise.all([e.run('startJob("instagram",["alpha"],1000,8)'),e.run('startJob("twitch",["beta"],1000,9)')]);
   const first=e.run('processQueue("instagram")');
   const second=e.run('processQueue("twitch")');
@@ -51,7 +52,7 @@ test("different platforms dispatch independently, while a second job on the same
 });
 
 test("rate limit and account changes hold only the affected platform", async () => {
-  const e=await setup();
+  const e=await setup({x:["alpha","another"],twitch:["beta","gamma"]});
   await e.run('startJob("x",["alpha","another"],1000,7)');
   await e.run('startJob("twitch",["beta","gamma"],1000,9)');
   const first=e.run('processQueue("x")');
@@ -69,7 +70,7 @@ test("rate limit and account changes hold only the affected platform", async () 
   await e.run('onJobAuthCookieChanged({cookie:{name:"auth_token",domain:".x.com",storeId:"firefox-container-1"}})');
   assert.equal(e.state["smb-job:x"].status,"stopped");
   assert.equal(e.state["smb-job:twitch"].status,"running");
-  await e.run('startJob("x",["alpha"],1000,7)');
+  await e.run('startJob("x",["alpha","another"],1000,7)');
   await e.run('processQueue("x")');
   assert.equal(e.requests.length,3,"a restart must not clear the rate limit");
   e.requests[2].resolve({type:"blocked",message:"ok"});
@@ -115,7 +116,7 @@ test('concurrent add/remove/clear preserve other platforms and reject invalid in
   await assert.rejects(e.run('mutateBlockList("__proto__","u","add")'),/Invalid/);
 });
 test('persisted active lock re-arms a wakeup instead of stalling forever',async()=>{
- const e=await setup();await e.run('startJob("x",["alpha"],1000,7)');e.state['smb-job:x'].processingUsername='alpha';e.state['smb-job:x'].processingStartedAt=Date.now();
+ const e=await setup({x:["alpha"]});await e.run('startJob("x",["alpha"],1000,7)');e.state['smb-job:x'].processingUsername='alpha';e.state['smb-job:x'].processingStartedAt=Date.now();
  const count=e.alarms.length;await e.run('processQueue("x")');assert.equal(e.requests.length,0);assert.equal(e.alarms.length,count+1);assert.ok(e.alarms.at(-1)>Date.now()+100000);
 });
 
@@ -145,7 +146,7 @@ test("TikTok CSRF lookup rejects other origins, frames and unknown cookie stores
 });
 
 test("queued job persists its execution context across items",async()=>{
-  const e=await setup();
+  const e=await setup({x:["alpha","beta"]});
   await e.run('startJob("x",["alpha","beta"],1000,7)');
   const binding=structuredClone(e.state['smb-job:x'].executionContext);
   assert.equal(binding.tabId,7);
@@ -160,7 +161,7 @@ test("queued job persists its execution context across items",async()=>{
 });
 
 test("browser-session loss stops a job without dispatching or dropping its queue",async()=>{
-  const e=await setup();
+  const e=await setup({x:["alpha"]});
   await e.run('startJob("x",["alpha"],1000,7)');
   for(const key of Object.keys(e.session))delete e.session[key];
   await e.run('processQueue("x")');
@@ -170,7 +171,7 @@ test("browser-session loss stops a job without dispatching or dropping its queue
 });
 
 test("legacy unbound jobs stop instead of selecting another account",async()=>{
-  const e=await setup();
+  const e=await setup({x:["alpha"]});
   await e.run('startJob("x",["alpha"],1000,7)');
   delete e.state['smb-job:x'].executionContext;
   await e.run('processQueue("x")');
@@ -180,7 +181,7 @@ test("legacy unbound jobs stop instead of selecting another account",async()=>{
 });
 
 test("relevant login-cookie change stops a job without losing pending work",async()=>{
-  const e=await setup();
+  const e=await setup({x:["beta"]});
   await e.run('mutateBlockList("x","alpha","add")');
   await e.run('startJob("x",["alpha","beta"],1000,7)');
   const running=e.run('processQueue("x")');
@@ -192,11 +193,11 @@ test("relevant login-cookie change stops a job without losing pending work",asyn
   e.requests[0].resolve({type:"blocked",message:"late"});
   await running;
   assert.equal(e.state['smb-job:x'].status,"stopped");
-  assert.equal(e.state.blockList.length,1);
+  assert.deepEqual(e.state.blockList.map(row => row.username), ["beta", "alpha"]);
 });
 
 test("unrelated cookies, hosts and stores do not stop the job",async()=>{
-  const e=await setup();
+  const e=await setup({x:["alpha"]});
   await e.run('startJob("x",["alpha"],1000,7)');
   for (const cookie of [
     {name:"auth_token",domain:".x.com",storeId:"firefox-default"},
@@ -220,7 +221,7 @@ for (const [label, replacement, expected] of [
   ["different partition", {value:"original",partitionKey:{topLevelSite:"https://other.example"}}, "stopped"],
 ]) {
   test("auth overwrite: " + label, async () => {
-    const e = await setup();
+    const e = await setup({x:["alpha"]});
     await e.run('startJob("x",["alpha"],1000,7)');
     const cookie = {name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
     const notify = change => e.run("onJobAuthCookieChanged(" + JSON.stringify(change) + ")");
@@ -276,7 +277,7 @@ for (const [label, change, expected] of [
   ["logout", null, "stopped"],
 ]) {
   test("Instagram auth: " + label, async () => {
-    const e = await setup();
+    const e = await setup({instagram:["fixture"]});
     await e.run('startJob("instagram",["fixture"],1000,7)');
     const cookie = {name:"sessionid",domain:".instagram.com",storeId:"firefox-container-1",
       path:"/",value:"ig-fixture",sameSite:"lax"};
@@ -298,3 +299,121 @@ for (const [label, change, expected] of [
     assert.ok(!JSON.stringify([e.state,e.session]).includes("ig-fixture"));
   });
 }
+
+const igSender = {
+  frameId: 0, url: "https://www.instagram.com/p/demo/",
+  tab: { id: 8, cookieStoreId: "firefox-default", url: "https://www.instagram.com/p/demo/" }
+};
+const collect = (e, ...usernames) => e.receive({
+  type: "block-list-add-many", platform: "instagram", usernames
+}, igSender);
+
+test("Instagram batches require live opt-in while manual additions still work", async () => {
+  const e = await setup();
+  await e.receive({ type: "block-list-mutate", operation: "add", platform: "instagram", username: "manual" }, igSender);
+  assert.deepEqual(await collect(e, "default_off"), [{ platform: "instagram", username: "manual" }]);
+  e.state.instagramLikesAutoMark = true;
+  await collect(e, "allowed", "Allowed");
+  e.state.instagramLikesAutoMark = false;
+  await collect(e, "late");
+  assert.deepEqual(e.state.blockList.map(row => row.username), ["manual", "allowed"]);
+  assert.equal(e.requests.length, 0);
+});
+
+test("disabling Instagram collection drops a pending batch even across a quick re-enable", async () => {
+  const e = await setup();
+  e.run('browser.runtime.getURL = path => "moz-extension://test/" + path');
+  const popup = { url: "moz-extension://test/popup/popup.html" };
+  const toggle = enabled => e.receive({ type: "set-likes-auto-mark", enabled }, popup);
+  e.state.instagramLikesAutoMark = true;
+  const waiting = collect(e, "outdated");
+  const off = toggle(false);
+  const on = toggle(true);
+  await Promise.all([waiting, off, on]);
+  assert.deepEqual(e.state.blockList, []);
+  await collect(e, "current");
+  assert.deepEqual(e.state.blockList.map(row => row.username), ["current"]);
+  await toggle(false);
+  assert.equal(e.state.instagramLikesAutoMark, false);
+  assert.equal(e.receive({ type: "set-likes-auto-mark", enabled: true }, igSender), undefined);
+  assert.equal(e.state.instagramLikesAutoMark, false);
+});
+
+test("removing a pending name while another request runs survives its delayed result", async () => {
+  const e = await setup();
+  e.state.blockList = ["first", "removed", "last"].map(username => ({ platform: "x", username }));
+  await e.run('startJob("x", ["first","removed","last"], 1000, 7)');
+  const pending = e.run('processQueue("x")');
+  await e.waitFor(1);
+  await e.receive({ type: "block-list-mutate", platform: "x", username: "removed", operation: "remove" });
+  e.requests[0].resolve({type:"blocked", message:"ok"});
+  await pending;
+  assert.deepEqual(e.state["smb-job:x"].queue, ["last"]);
+  assert.equal(e.state["smb-job:x"].currentUsername, "last");
+  const final = e.run('processQueue("x")');
+  await e.waitFor(2);
+  assert.equal(e.requests[1].username, "last");
+  e.requests[1].resolve({type:"blocked", message:"ok"});
+  await final;
+  assert.equal(e.state["smb-job:x"].stats.total, 2);
+});
+
+test("clearing a platform cancels its job and late responses cannot consume a new entry", async () => {
+  const e = await setup();
+  e.state.blockList = [{ platform: "x", username: "same" }, { platform: "twitch", username: "same" }];
+  await e.run('startJob("x", ["same"], 1000, 7)');
+  await e.run('startJob("twitch", ["same"], 1000, 9)');
+  const pending = e.run('processQueue("x")');
+  await e.waitFor(1);
+  await e.receive({ type: "block-list-mutate", platform: "x", operation: "clear" });
+  await e.receive({ type: "block-list-mutate", platform: "x", operation: "add", username: "same" });
+  e.requests[0].resolve({type:"blocked", message:"late"});
+  await pending;
+  assert.equal(e.state["smb-job:x"].status, "stopped");
+  assert.deepEqual(e.state["smb-job:x"].queue, []);
+  assert.equal(e.state["smb-job:twitch"].status, "running");
+  assert.equal(e.state.blockList.length, 2);
+  await e.run('processQueue("x")');
+  assert.equal(e.requests.length, 1);
+});
+
+test("a stale popup list cannot dispatch a removed account", async () => {
+  const e = await setup();
+  e.run('browser.runtime.getURL = path => "moz-extension://test/" + path');
+  e.state.blockList = [{platform:"x", username:"keep"}];
+  await assert.rejects(e.receive({
+    type:"start-job", platform:"x", usernames:["keep", "removed"], delayMs:1000, initiatingTabId:7
+  }, {url:"moz-extension://test/popup/popup.html"}), /[Ll]iste/);
+  assert.equal(e.state["smb-job:x"], undefined);
+  assert.equal(e.requests.length, 0);
+});
+
+test("normal start rechecks additions while explicit retry still targets exactly one listed failure", async () => {
+  const e = await setup({x:["reviewed","new"]});
+  e.run('browser.runtime.getURL = path => "moz-extension://test/" + path');
+  const popup = {url:"moz-extension://test/popup/popup.html"};
+  const options = {platform:"x", delayMs:1000, initiatingTabId:7};
+  await assert.rejects(e.receive({type:"start-job", ...options, usernames:["reviewed"]},popup), /[Ll]iste/);
+  assert.equal(e.state["smb-job:x"], undefined);
+  e.state["smb-job:x"] = {platform:"x",status:"done",results:[{type:"error",username:"reviewed"}]};
+  const retry = await e.receive({type:"retry-job-account", ...options, username:"reviewed"},popup);
+  assert.deepEqual([...retry.queue],["reviewed"]);
+  assert.equal(e.requests.length, 0);
+});
+
+test("removing a request in flight stops further dispatch while retaining the other names", async () => {
+  const e = await setup({instagram:["current","later"]});
+  await e.run('startJob("instagram", ["current","later"], 1000, 7)');
+  const pending = e.run('processQueue("instagram")');
+  await e.waitFor(1);
+  await e.receive({ type:"block-list-mutate", platform:"instagram", operation:"remove", username:"current" });
+  e.requests[0].resolve({type:"rateLimited",message:"wait",retryAfterMs:60000});
+  await pending;
+  const job = e.state["smb-job:instagram"];
+  assert.equal(job.status, "stopped");
+  assert.ok(job.retryNotBefore > Date.now());
+  assert.deepEqual(job.queue, ["later"]);
+  assert.deepEqual(e.state.blockList, [{platform:"instagram", username:"later"}]);
+  await e.run('processQueue("instagram")');
+  assert.equal(e.requests.length, 1);
+});
