@@ -1401,8 +1401,6 @@
     host.appendChild(button);
     likesButtonOwners.set(button, { host, link, dialog: targetDialog, kind: "likes" });
     likesButtonLinks.set(link, button);
-    // Keep offscreen rows clickable on return. A removed row is released
-    // by repositionLikesButtons as soon as the removal is observed.
     positionLikesButton(button, targetDialog);
     return button;
   }
