@@ -363,14 +363,40 @@
     document.body.click();
   }
 
-  async function refreshButtonState(button, username) {
-    const list = await getTikTokBlockList();
-    const inList = list.includes(username);
+  let badgeUsers = null;
+  let loadingBadgeUsers = false;
+
+  function refreshButtonState(button, username) {
+    const inList = badgeUsers.has(username);
+    if (button.textContent && button.classList.contains("ttbb-added") === inList) return;
     button.textContent = inList ? "✓ Liste" : "+ Block";
     button.classList.toggle("ttbb-added", inList);
     button.title = inList
       ? "Aus Blockliste entfernen"
       : "Zur Blockliste hinzufügen";
+  }
+
+  function applyBadgeUsers(usernames) {
+    // The shared list also changes on every Instagram plus click.
+    const next = new Set(usernames);
+    if (badgeUsers?.size === next.size && usernames.every((name) => badgeUsers.has(name))) return;
+    badgeUsers = next;
+    document.querySelectorAll(`.ttbb-add-btn[${INJECTED_ATTR}]`).forEach((button) => {
+      refreshButtonState(button, button.getAttribute(INJECTED_ATTR));
+    });
+  }
+
+  async function loadBadgeUsers() {
+    if (loadingBadgeUsers) return;
+    loadingBadgeUsers = true;
+    try {
+      const users = await getTikTokBlockList();
+      if (!badgeUsers) applyBadgeUsers(users);
+    } catch (error) {
+      log("Blockliste konnte nicht geladen werden", error);
+    } finally {
+      loadingBadgeUsers = false;
+    }
   }
 
   function createCommentButton(username) {
@@ -384,16 +410,15 @@
       event.stopPropagation();
 
       const list = await getTikTokBlockList();
-      if (list.includes(username)) {
-        await removeFromBlockList(username);
-      } else {
-        await addToBlockList(username);
-      }
-
-      await refreshButtonState(button, username);
+      const previous = badgeUsers;
+      const updated = list.includes(username)
+        ? await removeFromBlockList(username)
+        : await addToBlockList(username);
+      if (badgeUsers === previous) applyBadgeUsers(updated);
     });
 
-    refreshButtonState(button, username);
+    if (badgeUsers) refreshButtonState(button, username);
+    else loadBadgeUsers();
     return button;
   }
 
@@ -1294,12 +1319,7 @@
     }
 
     if (changes[BLOCK_LIST_KEY]) {
-      document.querySelectorAll(`.ttbb-add-btn[${INJECTED_ATTR}]`).forEach((button) => {
-        const username = button.getAttribute(INJECTED_ATTR);
-        if (username) {
-          refreshButtonState(button, username);
-        }
-      });
+      applyBadgeUsers(tiktokUsernames(changes[BLOCK_LIST_KEY].newValue));
     }
   });
 

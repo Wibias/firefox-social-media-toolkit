@@ -123,7 +123,7 @@ class FakeElement {
   }
 
   get isConnected() {
-    return Boolean(this.parentElement);
+    return this.tagName === "BODY" || this.tagName === "HTML" || Boolean(this.parentElement?.isConnected);
   }
 
   get offsetHeight() {
@@ -248,6 +248,7 @@ class FakeElement {
 
   getBoundingClientRect() {
     state.rectReads += 1;
+    this.rectReads = (this.rectReads || 0) + 1;
     return {
       ...this.rect,
       right: this.rect.left + this.rect.width,
@@ -355,6 +356,9 @@ async function testProfileRootsDoNotAccumulateBeforeOpeningPost() {
 async function run() {
   const body = new FakeElement("body");
   const article = body.append(new FakeElement("main"));
+  const documentEvents = new Map();
+  const observed = new Set();
+  let intersect;
   const buttons = [];
   const postHeader = article.append(new FakeElement("div"));
   const postAvatar = postHeader.append(new FakeElement("a", { href: "/zdfheute/" }));
@@ -400,14 +404,16 @@ async function run() {
     querySelector(selector) {
       return body.querySelector(selector);
     },
-    addEventListener() {},
+    addEventListener(type, handler) { documentEvents.set(type, handler); },
   };
 
   assert.equal(document.querySelectorAll('a[href^="/"] img').length, 301);
   assert.equal(document.querySelectorAll("span").length, 300);
 
   const storageListeners = [];
-  let blockList = [];
+  let blockList = Array.from({ length: 145 }, (_, index) => ({
+    platform: "instagram", username: "user" + (100 + index),
+  }));
   let storageGets = 0;
   let storageSets = 0;
   const browser = {
@@ -451,6 +457,17 @@ async function run() {
     browser,
     document,
     Element: FakeElement,
+    IntersectionObserver: class {
+      constructor(callback) {
+        intersect = (target, isIntersecting) => {
+          assert.ok(observed.has(target), "the row badge must still be tracked");
+          callback([{ target, isIntersecting, boundingClientRect: target.getBoundingClientRect() }]);
+        };
+      }
+      observe(target) { observed.add(target); }
+      unobserve(target) { observed.delete(target); }
+      disconnect() { observed.clear(); }
+    },
     MutationObserver: class {
       constructor(callback) {
         mutationCallback = callback;
@@ -518,8 +535,16 @@ async function run() {
   assert.ok(storageGets <= 3, `button mounting must not read storage per comment (${storageGets} reads)`);
 
   const readsAfterMount = storageGets;
+  assert.equal(buttons.filter(button => button.textContent === "✓").length, 145);
   await buttons[0].click();
+  const beforeCheckmark = state.rectReads;
+  pageObserver([{
+    target: buttons[0],
+    removedNodes: [{ nodeType: 3, nodeValue: "+" }],
+    addedNodes: [{ nodeType: 3, nodeValue: "✓" }],
+  }]);
   await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(state.rectReads - beforeCheckmark, 0, "changing a badge label must not remeasure comment rows");
   assert.equal(storageSets, 1);
   assert.equal(
     storageGets,
@@ -529,9 +554,94 @@ async function run() {
   assert.equal(buttons[0].textContent, "✓");
   assert.equal(buttons[1].textContent, "+");
 
+  const beforeScroll = state.rectReads;
+  documentEvents.get("scroll")();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.ok(state.rectReads - beforeScroll < 40,
+    `scrolling must not remeasure 300 static rows (${state.rectReads - beforeScroll} reads)`);
+  intersect(buttons[0], false);
+  assert.ok(buttons[0].classList.contains("igbb-outside-view"));
+  intersect(buttons[0], true);
+  assert.ok(!buttons[0].hidden && !buttons[0].classList.contains("igbb-outside-view"));
+  assert.equal(buttons[0].textContent, "✓");
+
+  const firstScrollBadge = buttons[4];
+  const firstRow = firstScrollBadge.parentElement;
+  const avatarBeforeReuse = firstRow.querySelector('a[href="/user4/"] img').parentElement;
+  avatarBeforeReuse.setAttribute("href", "/reused_comment/");
+  await firstScrollBadge.click();
+  assert.equal(storageSets, 1, "a click on a recycled row must never mark the former account");
+  pageObserver([{ type: "attributes", attributeName: "href", target: avatarBeforeReuse }]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(firstRow.querySelector('[data-igbb-btn="reused_comment"]'), "a recycled avatar follows its current link");
+  assert.ok(!firstScrollBadge.isConnected);
+  avatarBeforeReuse.removeAttribute("href");
+  pageObserver([{ type: "attributes", attributeName: "href", target: avatarBeforeReuse }]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(!firstRow.querySelector('[data-igbb-btn="reused_comment"]'));
+  avatarBeforeReuse.setAttribute("href", "/after_placeholder/");
+  pageObserver([{ type: "attributes", attributeName: "href", target: avatarBeforeReuse }]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(firstRow.querySelector('[data-igbb-btn="after_placeholder"]'), "restore the badge after a temporary blank comment link");
+
   const readsAfterClick = storageGets;
   storageListeners[0]({ blockList: { oldValue: blockList, newValue: blockList } }, "local");
   assert.equal(storageGets, readsAfterClick, "storage change sync must not reread the list");
+
+  const normalSend = browser.runtime.sendMessage;
+  let finishEdit;
+  browser.runtime.sendMessage = () => new Promise(resolve => { finishEdit = resolve; });
+  const delayedAdd = buttons[1].click();
+  await flush();
+  assert.equal(buttons[1].textContent, "…", "a pending write should be visible before the background replies");
+  assert.equal(buttons[1].disabled, true);
+  assert.ok(!buttons[2].disabled, "other rows stay interactive");
+  finishEdit(null);
+  await delayedAdd;
+  assert.equal(buttons[1].textContent, "+", "a failed write must not claim that the user is marked");
+  assert.equal(buttons[1].disabled, false);
+
+  const retry = buttons[1].click();
+  await flush();
+  const saved = [...blockList, { platform: "instagram", username: "user1" }];
+  const newer = [...saved, { platform: "instagram", username: "user2" }];
+  storageListeners[0]({ blockList: { newValue: saved } }, "local");
+  storageListeners[0]({ blockList: { newValue: newer } }, "local");
+  blockList = newer;
+  finishEdit(saved);
+  await retry;
+  assert.equal(buttons[1].textContent, "✓");
+  assert.equal(buttons[2].textContent, "✓", "a late reply cannot erase a newer selection");
+  browser.runtime.sendMessage = normalSend;
+
+  article.setAttribute("role", "dialog");
+  const firstAvatar = article.querySelector('a[href="/user0/"] img');
+  const readsOnFirst = firstAvatar.rectReads;
+  const addedRow = article.append(new FakeElement("div"));
+  const addedLink = addedRow.append(new FakeElement("a", { href: "/new_user/" }));
+  const addedPhoto = addedLink.append(new FakeElement("img"));
+  addedPhoto.rect = { left: 10, top: 30000, width: 32, height: 32 };
+  addedRow.append(new FakeElement("span", {}, "Reply"));
+  pageObserver([
+    { target: buttons[0], removedNodes: [{ nodeType: 3 }], addedNodes: [{ nodeType: 3 }] },
+    { target: article, removedNodes: [], addedNodes: [addedRow] },
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(addedRow.querySelector('[data-igbb-btn="new_user"]'), "new rows in a mixed mutation batch need a badge");
+  assert.equal(firstAvatar.rectReads, readsOnFirst, "appending one complete row must not rescan older avatars");
+  const lateRow = article.append(new FakeElement("div"));
+  const lateLink = lateRow.append(new FakeElement("a", { href: "/late_avatar/" }));
+  const latePhoto = lateLink.append(new FakeElement("img"));
+  latePhoto.rect = { left: 10, top: 30100, width: 32, height: 32 };
+  lateRow.append(new FakeElement("span", {}, "Reply"));
+  documentEvents.get("load")({ target: addedPhoto });
+  documentEvents.get("load")({ target: latePhoto });
+  await new Promise(resolve => setTimeout(resolve, 750));
+  assert.ok(lateRow.querySelector('[data-igbb-btn="late_avatar"]'), "a late photo should get its badge");
+  assert.equal(firstAvatar.rectReads, readsOnFirst, "loading two photos must not rescan another 300 avatars");
+  article.removeAttribute("role");
+  addedRow.remove();
+  lateRow.remove();
 
   mutationCallback([]);
   const queriesBeforeIgnoredMutation = state.queryCalls;
@@ -618,6 +728,7 @@ async function run() {
   const row5 = avatar5.closest("div");
   row5.remove();
   context.__SMB_IG_FORCE_SCAN__();
+  assert.ok(!observed.has(realBadge), "a deleted row must release its badge");
   assert.equal(
     body.querySelectorAll('.igbb-comment-floating[data-igbb-btn="user5"]').length, 0,
     "removing an avatar row must also remove its badge"
@@ -784,6 +895,10 @@ async function run() {
   // React can remove a foreign badge child when hovering a row. Removing the
   // badge alone must trigger a rescan of the open dialog and restore it.
   const firstLikesBadge = body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_one"]');
+  intersect(firstLikesBadge, false);
+  assert.ok(firstLikesBadge.classList.contains("igbb-outside-dialog"));
+  intersect(firstLikesBadge, true);
+  assert.ok(!firstLikesBadge.hidden && !firstLikesBadge.classList.contains("igbb-outside-dialog"));
   const firstLikesHost = firstLikesBadge.parentElement;
   firstLikesBadge.remove();
   pageObserver([{ addedNodes: [], removedNodes: [firstLikesBadge], target: firstLikesHost }]);
@@ -791,6 +906,7 @@ async function run() {
   const restoredFirstBadge = body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_one"]');
   assert.ok(restoredFirstBadge, "a removed likes badge is restored while the dialog stays open");
   assert.notEqual(restoredFirstBadge, firstLikesBadge, "the restored likes badge is a fresh DOM node");
+  assert.ok(!observed.has(firstLikesBadge), "repaired badges release the old node");
 
   const secondLikesRow = makeLikesRow("liker_two", 110);
   context.__SMB_IG_FORCE_SCAN__();
@@ -809,12 +925,12 @@ async function run() {
     node.tagName === "A" && node.textContent === "liker_two"
   );
   const previousBadge = secondLikesRow.querySelector('.igbb-likes-floating[data-igbb-btn="liker_two"]');
-  previousBadge.remove();
   recycledAvatarLink.setAttribute("href", "/liker_recycled/");
   recycledNameLink.setAttribute("href", "/liker_recycled/");
   recycledNameLink.ownText = "liker_recycled";
-  context.__SMB_IG_FORCE_SCAN__();
-  await new Promise((resolve) => setTimeout(resolve, 450));
+  pageObserver([{ type: "attributes", attributeName: "href", target: recycledNameLink }]);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.ok(!previousBadge.isConnected, "reusing a link releases its outdated click handler");
   assert.ok(
     body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_recycled"]'),
     "a recycled likes row gets a badge for its new account"
@@ -885,6 +1001,39 @@ async function run() {
     false,
     "auto-collection off must not add manually badged likers to the block list"
   );
+  const manualLinks = manualLikesRow.querySelectorAll("a");
+  for (const link of manualLinks) link.removeAttribute("href");
+  const linkChanges = manualLinks.map(target => ({ type: "attributes", attributeName: "href", target }));
+  pageObserver(linkChanges);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(!manualLikesRow.querySelector("[data-igbb-btn]"));
+  for (const link of manualLinks) link.setAttribute("href", "/next_liker/");
+  pageObserver(linkChanges);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(manualLikesRow.querySelector('[data-igbb-btn="next_liker"]'), "restore the badge after a temporary blank likes link");
+
+  const delayedRow = makeLikesRow("later", 215);
+  const delayedLink = delayedRow.querySelectorAll("a")[1];
+  delayedLink.rect.width = 0;
+  const delayedBadge = context.__SMB_IG_TEST_HELPERS__.ensureLikesButton(delayedLink, "later", likesModal);
+  assert.equal(delayedBadge.hidden, true);
+  const otherReads = manualLinks[1].rectReads;
+  delayedLink.rect.width = 130;
+  documentEvents.get("scroll")();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.ok(!delayedBadge.hidden && observed.has(delayedBadge), "a likes badge recovers when its link acquires a layout");
+  assert.equal(manualLinks[1].rectReads, otherReads, "only retry likes links without a layout");
+  documentEvents.get("load")({ target: delayedRow.querySelector("img") });
+  await flush();
+  const readsAfterPhoto = manualLinks[1].rectReads;
+  delayedRow.remove();
+  assert.ok(!delayedLink.isConnected, "detaching a row disconnects all its descendants");
+  pageObserver([{ target: likesList, removedNodes: [delayedRow], addedNodes: [] }]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  assert.ok(!observed.has(delayedBadge), "release the observer when a likes row is scrolled out of the DOM");
+  assert.deepEqual([readsAfterPhoto, manualLinks[1].rectReads], [otherReads, otherReads],
+    "loading an avatar and retiring a whole likes row must not remeasure unrelated names");
+
   // A failed request from a previous collection session must not be retried
   // after disabling and re-enabling, even while the dialog itself survives.
   const send = browser.runtime.sendMessage;
@@ -913,6 +1062,19 @@ async function run() {
   assert.equal(blockList.some(entry => entry.username === "old_batch"), false, "cancelled batch stays cancelled");
   likesModal.remove();
 
+  const longDialog = body.append(new FakeElement("div", { role: "dialog" }));
+  const longList = [];
+  for (let i = 0; i < 440; i++) {
+    const host = longDialog.append(new FakeElement("div"));
+    const link = host.append(new FakeElement("a", { href: `/long${i}/` }, `long${i}`));
+    link.rect.top = i * 60;
+    longList.push(context.__SMB_IG_TEST_HELPERS__.ensureLikesButton(link, `long${i}`, longDialog));
+  }
+  assert.ok(longList.every(button => button.isConnected), "returning to older likes must not lose buttons after 400 rows");
+  longDialog.remove();
+  pageObserver([{ target: body, removedNodes: [longDialog], addedNodes: [] }]);
+  assert.ok(longList.every(button => !observed.has(button)), "removed likes dialogs release all their badges");
+
   // Content script repair must not create a second live observer. Loading the
   // same version is a no-op; installing a newer revision tears down the old
   // instance and reconstructs one button per remaining avatar.
@@ -923,12 +1085,14 @@ async function run() {
   assert.equal(context.__SMB_IG_TEARDOWN__, teardown, "same-revision injection must be a no-op");
   assert.equal(body.querySelectorAll('.igbb-comment-floating').length, beforeReinject);
   const revision = context.__SMB_IG_API_V2__;
+  const oldBadges = [...observed];
   const upgraded = source.replace("const CONTENT_SCRIPT_REVISION = " + revision + ";",
     "const CONTENT_SCRIPT_REVISION = " + (revision + 1) + ";");
   vm.runInNewContext(upgraded, context, { filename: "content/blocker.js (upgrade)" });
   await flush();
   assert.equal(context.__SMB_IG_API_V2__, revision + 1, "upgraded script must initialize once");
   assert.notEqual(context.__SMB_IG_TEARDOWN__, teardown, "the newer script replaced the old instance");
+  assert.ok(oldBadges.every(b => !observed.has(b)), "teardown releases all earlier observations");
   assert.equal(
     body.querySelectorAll('.igbb-comment-floating').length,
     beforeReinject,

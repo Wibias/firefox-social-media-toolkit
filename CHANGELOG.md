@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.4 (release candidate)
+
+- Keep Instagram comment and likes badges responsive on long lists. Scrolling now updates badges as they enter or leave view, and clicking a plus or checkmark no longer triggers another scan of the list.
+- Show pending Instagram list changes immediately and verify the profile before saving a recycled row. Keep earlier likes badges available when scrolling back through long lists.
+- Share one initial list read across TikTok badges. Changing an Instagram selection no longer makes an open TikTok tab reload the list for every comment.
+
 ## 2.12.3 (release candidate)
 
 - Check Instagram's current likes collection setting before adding a batch. Turning it off cancels pending batches and retries. Manual buttons remain available.

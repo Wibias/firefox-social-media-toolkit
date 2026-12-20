@@ -107,9 +107,6 @@
 .igbb-add-btn.igbb-likes-floating[hidden] {
   display: none !important;
 }
-.igbb-add-btn.igbb-likes-floating.igbb-outside-dialog {
-  display: none !important;
-}
 
 .igbb-add-btn.igbb-added {
   border-color: rgba(37, 211, 102, 0.7);
@@ -134,8 +131,11 @@
 .igbb-add-btn.igbb-comment-floating[hidden] {
   display: none !important;
 }
+/* Keep the box observable so scrolling it back into view restores the badge. */
+.igbb-add-btn.igbb-likes-floating.igbb-outside-dialog,
 .igbb-add-btn.igbb-comment-floating.igbb-outside-view {
-  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 .igbb-add-btn.igbb-comment-floating.igbb-behind-likes {
   display: none !important;
