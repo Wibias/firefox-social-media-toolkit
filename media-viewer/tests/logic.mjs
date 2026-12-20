@@ -1493,6 +1493,7 @@ async function bridgeScenario({
   media,
   payloads,
   observedMedia = [],
+  silentVideo = false,
   bytesSize = 60_000,
   backgroundUrl = ""
 }) {
@@ -1528,8 +1529,8 @@ async function bridgeScenario({
     getComputedStyle: () => ({ backgroundImage: backgroundUrl ? 'url("' + backgroundUrl + '")' : "none" })
   };
   class TestUrl extends URL {
-    static createObjectURL() {
-      return "blob:probe";
+    static createObjectURL(blob) {
+      return "blob:probe/" + blob.type;
     }
 
     static revokeObjectURL() {}
@@ -1560,7 +1561,9 @@ async function bridgeScenario({
           duration: 12.5,
           videoWidth: 1080,
           videoHeight: 1920,
-          mozHasAudio: true,
+          get mozHasAudio() {
+            return !silentVideo || this.src.endsWith("audio/mp4");
+          },
           addEventListener: (type, handler) => listeners.set(type, handler),
           removeEventListener: () => undefined,
           removeAttribute: () => undefined,
@@ -1581,7 +1584,7 @@ async function bridgeScenario({
       }
       return {
         ok: true,
-        blob: async () => new Blob([originalBytes], { type: "video/mp4" })
+        blob: async () => new Blob([originalBytes], { type: url.endsWith(".m4a") ? "audio/mp4" : "video/mp4" })
       };
     },
     window: pageWindow
@@ -1714,6 +1717,33 @@ test("classifies a CDN candidate by its response Content-Type without .mp4", asy
   assert.equal(response.message.ok, true, response.message.error || "extraction failed");
   assert.deepEqual(fetchCalls, [observedUrl]);
 });
+
+for (const source of ["cache", "payload"]) {
+  test(`pairs silent ${source} video with its companion audio`, async () => {
+    const video = "https://scontent.cdninstagram.com/v/silent.mp4";
+    const audio = "https://scontent.cdninstagram.com/v/track.m4a";
+    const manifest = '<MPD><Period><AdaptationSet mimeType="audio/mp4">'
+      + '<Representation mimeType="audio/mp4" codecs="mp4a.40.2">'
+      + `<BaseURL>${audio}</BaseURL></Representation></AdaptationSet></Period></MPD>`;
+    const { messages, fetchCalls } = await bridgeScenario({
+      locationHref: "https://www.instagram.com/reel/CsplitPOST/",
+      media: reelMedia(),
+      silentVideo: true,
+      bytesSize: 300_000,
+      observedMedia: source === "cache" ? [{ url: video }, { url: audio, type: "audio/mp4" }] : [],
+      payloads: source === "payload" ? [JSON.stringify({ items: [{
+        code: "CsplitPOST",
+        video_versions: [{ url: video, width: 1080, height: 1920 }],
+        video_dash_manifest: manifest
+      }] })] : []
+    });
+    const { message } = messages.find(({ message }) => message.type === "read-blob-result");
+    assert.equal(message.ok, true, message.error);
+    assert.deepEqual(fetchCalls, [video, audio]);
+    assert.equal(message.audioMimeType, "audio/mp4");
+    assert.equal(message.audioBytes.byteLength, 300_000);
+  });
+}
 
 test("identifies a reel whose poster is a CSS background image", async () => {
   const backgroundUrl = "https://cdn.example/poster.jpg?stp=2";
