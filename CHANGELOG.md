@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.5 (release candidate)
+
+- Fix an intermittent Media Viewer error when Instagram serves video and audio separately. The viewer now checks for a matching audio track instead of stopping with 'selection is not defined'.
+
 ## 2.12.4 (release candidate)
 
 - Keep Instagram comment and likes badges responsive on long lists. Scrolling now updates badges as they enter or leave view, and clicking a plus or checkmark no longer triggers another scan of the list.
