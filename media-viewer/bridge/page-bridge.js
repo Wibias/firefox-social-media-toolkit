@@ -1232,8 +1232,7 @@
         media,
         controller,
         requestId,
-        silentCandidate.duration || pageDuration,
-        (selection.audios || []).map((audio) => audio.url)
+        silentCandidate.duration || pageDuration
       );
       if (audio) {
         reportProgress(requestId, 0.95, "Cached mp4 + audio ready", {
@@ -1772,7 +1771,8 @@
         media,
         controller,
         requestId,
-        silentCandidate.duration || pageDuration
+        silentCandidate.duration || pageDuration,
+        (selection.audios || []).map((audio) => audio.url)
       );
       if (audio) {
         return {
