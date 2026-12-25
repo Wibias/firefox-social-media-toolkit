@@ -353,6 +353,129 @@ async function testProfileRootsDoNotAccumulateBeforeOpeningPost() {
   );
 }
 
+async function testPostDialogLikesCountDoesNotHideCommentBadges() {
+  const body = new FakeElement("body");
+
+  function appendCommentRow(dialog, username, top) {
+    const list = dialog.append(new FakeElement("ul"));
+    list.rect = { left: 520, top: 90, width: 440, height: 400 };
+    const row = list.append(new FakeElement("li"));
+    row.rect = { left: 520, top, width: 440, height: 80 };
+    const avatarLink = row.append(new FakeElement("a", { href: `/${username}/` }));
+    avatarLink.rect = { left: 530, top: top + 10, width: 32, height: 32 };
+    const avatar = avatarLink.append(new FakeElement("img", { alt: `${username}'s profile picture` }));
+    avatar.rect = { left: 530, top: top + 10, width: 32, height: 32 };
+    const author = row.append(new FakeElement("a", { href: `/${username}/` }, username));
+    author.rect = { left: 580, top: top + 12, width: 140, height: 20 };
+    row.append(new FakeElement("span", {}, "Reply"));
+    return row;
+  }
+
+  function appendDialog({ heading = null, leadingText = "" } = {}) {
+    const dialog = body.append(new FakeElement("div", { role: "dialog" }));
+    dialog.rect = { left: 0, top: 0, width: 960, height: 800 };
+    if (leadingText) dialog.ownText = leadingText;
+    if (heading) {
+      const node = heading.tag === "h2"
+        ? dialog.append(new FakeElement("h2", {}, heading.text))
+        : dialog.append(new FakeElement(heading.tag, { role: "heading" }, heading.text));
+      node.rect = { left: 580, top: 20, width: 180, height: 20 };
+    }
+    dialog.append(new FakeElement("button", {}, "Follow"));
+    return dialog;
+  }
+
+  // Live report: the fullscreen post dialog shows the like count and a Follow
+  // button within the first 240 characters of its text. That is still a post,
+  // not the likes dialog.
+  const postDialog = appendDialog({
+    heading: { tag: "h3", text: "kicker_amateureVerified" },
+    leadingText: "10.5K likes\nFollow\n",
+  });
+  appendCommentRow(postDialog, "post_commenter_one", 100);
+  appendCommentRow(postDialog, "post_commenter_two", 190);
+
+  // A real likes dialog exposes its title as a heading ...
+  const headingLikesDialog = appendDialog({ heading: { tag: "h2", text: "Likes" } });
+  appendCommentRow(headingLikesDialog, "liker_in_heading_dialog_one", 100);
+  appendCommentRow(headingLikesDialog, "liker_in_heading_dialog_two", 190);
+
+  // ... or, without a heading, as the leading title line.
+  const textLikesDialog = appendDialog({ leadingText: "Likes\n" });
+  appendCommentRow(textLikesDialog, "liker_in_text_dialog_one", 100);
+  appendCommentRow(textLikesDialog, "liker_in_text_dialog_two", 190);
+
+  const headinglessPostDialog = appendDialog({ leadingText: "10.5K likes\nFollow\n" });
+  appendCommentRow(headinglessPostDialog, "headingless_post_commenter_one", 100);
+  appendCommentRow(headinglessPostDialog, "headingless_post_commenter_two", 190);
+
+  const document = {
+    body,
+    documentElement: { innerHTML: "" },
+    cookie: "",
+    createElement: (tag) => new FakeElement(tag),
+    querySelectorAll: (selector) => body.querySelectorAll(selector),
+    querySelector: (selector) => body.querySelector(selector),
+    addEventListener() {},
+  };
+  const browser = {
+    storage: {
+      local: {
+        get: async () => ({ blockList: [] }),
+        set: async () => {},
+      },
+      onChanged: { addListener: () => {} },
+    },
+    runtime: { onMessage: { addListener: () => {} } },
+  };
+  const context = {
+    browser,
+    document,
+    Element: FakeElement,
+    MutationObserver: class {
+      observe() {}
+    },
+    requestAnimationFrame: (callback) => callback(),
+    setTimeout,
+    clearTimeout,
+    location: { href: "https://www.instagram.com/p/DhDISZGND-G/" },
+    console,
+  };
+  context.globalThis = context;
+  context.window = {
+    setTimeout,
+    clearTimeout,
+    innerHeight: 1000,
+    innerWidth: 1280,
+    localStorage: null,
+  };
+
+  vm.runInNewContext(fs.readFileSync(`${root}/content/blocker.js`, "utf8"), context, {
+    filename: "content/blocker.js",
+  });
+  await flush();
+  context.__SMB_IG_FORCE_SCAN__();
+
+  const badgeFor = (username) =>
+    body.querySelector(`.igbb-comment-floating[data-igbb-btn="${username}"]`);
+
+  assert.ok(badgeFor("post_commenter_one") && badgeFor("post_commenter_two"),
+    "a post like count plus Follow button must not classify the post dialog as likes");
+  assert.ok(
+    badgeFor("headingless_post_commenter_one") && badgeFor("headingless_post_commenter_two"),
+    "a like count in dialog text must not hide comment badges when no heading exists"
+  );
+  assert.equal(
+    badgeFor("liker_in_heading_dialog_one") || badgeFor("liker_in_heading_dialog_two"), null,
+    "a likes dialog titled by its heading must still be skipped by the comment scanner"
+  );
+  assert.equal(
+    badgeFor("liker_in_text_dialog_one") || badgeFor("liker_in_text_dialog_two"), null,
+    "a heading-less likes dialog starting with its title must still be skipped"
+  );
+  console.log("Instagram post dialog classification regression: PASS");
+}
+
 async function run() {
   const body = new FakeElement("body");
   const article = body.append(new FakeElement("main"));
@@ -1108,5 +1231,6 @@ if (process.argv.includes("--profile-only")) {
 } else {
   await run();
   await testProfileRootsDoNotAccumulateBeforeOpeningPost();
+  await testPostDialogLikesCountDoesNotHideCommentBadges();
   console.log("Instagram plus performance regression: PASS");
 }

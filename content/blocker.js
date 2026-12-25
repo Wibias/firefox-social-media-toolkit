@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_SCRIPT_REVISION = 75;
+  const CONTENT_SCRIPT_REVISION = 76;
   if (globalThis.__SMB_IG_API_V2__ === CONTENT_SCRIPT_REVISION) return;
   // A content-script repair may reinject this file into an existing tab.
   // Stop the previous revision before starting new observers/listeners.
@@ -1281,9 +1281,22 @@
     }
   }
 
+  function isLikesTitleLine(value) {
+    const line = String(value || "").trim().toLowerCase().split(/\r?\n/, 1)[0].trim();
+    return line.length > 0 && line.length < 40 && LIKE_TITLES.has(line);
+  }
+
+  // A post dialog also shows its like count ("10.5K likes") and a Follow
+  // button. Only a title line identifies the likes list, so a like count in a
+  // post must not classify its whole dialog as likes and hide comment badges.
   function hasLikesTitle(dialog) {
-    const text = String(dialog.innerText || dialog.textContent || "").slice(0, 240).toLowerCase();
-    return Array.from(LIKE_TITLES).some((title) => text.includes(title));
+    const heading = dialog.querySelector?.("[role=heading], h1, h2");
+    const headingText = (heading?.textContent || "").trim();
+    if (headingText) return isLikesTitleLine(headingText);
+    const label = (dialog.getAttribute?.("aria-label") || "").trim();
+    if (label) return isLikesTitleLine(label);
+    const text = String(dialog.innerText || dialog.textContent || "").trimStart();
+    return isLikesTitleLine(text.slice(0, 120));
   }
 
   function isLikesDialog(dialog) {
