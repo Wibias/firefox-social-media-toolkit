@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.12.6 (release candidate)
+
+- Keep Instagram comment plus badges visible in post dialogs that show the post's like count and a Follow button. Such dialogs are no longer mistaken for the likes list.
+
 ## 2.12.5 (release candidate)
 
 - Fix an intermittent Media Viewer error when Instagram serves video and audio separately. The viewer now checks for a matching audio track instead of stopping with 'selection is not defined'.
