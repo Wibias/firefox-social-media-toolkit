@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.7 (release candidate)
+
+- Keep large block lists responsive by rendering only the visible accounts and nearby rows in the popup.
+- Update Instagram badges as new likes appear or rows change accounts without repeatedly measuring the entire list.
+- Save block list removals and queue progress together so they stay in sync if Firefox suspends the extension.
+
 ## 2.12.6 (release candidate)
 
 - Keep Instagram comment plus badges visible in post dialogs that show the post's like count and a Follow button. Such dialogs are no longer mistaken for the likes list.
