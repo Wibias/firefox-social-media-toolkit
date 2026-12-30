@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const CONTENT_SCRIPT_REVISION = 76;
+  const CONTENT_SCRIPT_REVISION = 77;
   if (globalThis.__SMB_IG_API_V2__ === CONTENT_SCRIPT_REVISION) return;
   // A content-script repair may reinject this file into an existing tab.
   // Stop the previous revision before starting new observers/listeners.
@@ -28,7 +28,6 @@
   const LIKES_AUTO_MARK_ATTR = "data-igbb-likes-auto-mark";
   const LIKES_PASS_THROUGH_CLASS = "igbb-likes-click-pass-through";
   let activeLikesDialog = null;
-  let activeLikesDialogSignature = "";
   const LIKES_LAYER_ATTR = "data-igbb-likes-layer";
   const LIKES_AUTOMARK_DISABLED = false;
   const previousRevision = document.documentElement?.getAttribute?.("data-smb-ig-ready");
@@ -124,6 +123,7 @@
   let scrollPendingScan = false;
   let overlayScanDirty = false;
   let likesScanRoot = null;
+  let scanLikesCache = null;
   const likesDialogCache = new WeakMap();
   let instagramBlockList = new Set();
   let blockListLoading = null;
@@ -280,6 +280,9 @@
       blockListLoading = getBlockList().then((entries) => {
         if (!alive || revision !== blockListRevision) return;
         applyBlockList(entries);
+      }).catch((error) => {
+        blockListLoading = null;
+        throw error;
       });
     }
     return blockListLoading;
@@ -376,7 +379,7 @@
       scheduleLikesAutoAddFlush(likesAutoAddBackoffUntil - now);
       return;
     }
-    const usernames = normalizeLikesAutoAddUsernames(Array.from(likesAutoAddPending));
+    const usernames = normalizeLikesAutoAddUsernames(likesAutoAddPending);
     if (!usernames.length) {
       likesAutoAddPending.clear();
       return;
@@ -756,12 +759,13 @@
     // Detached story-ring photos cannot be discovered by the linked-image
     // query. Restrict this fallback to the open modal to avoid grid scans.
     for (const img of queryAll('[role="dialog"] img, [aria-modal="true"] img')) {
-      if (img.closest('a[href^="/"]') || !isCommentSizedMedia(img)) continue;
+      if (isInLikesDialog(img) || img.closest('a[href^="/"]') || !isCommentSizedMedia(img)) continue;
       const row = findModernDetachedCommentRow(img);
       if (row && !ownButton(row)) addForAvatar(row, img);
     }
 
     for (const img of queryAll('a[href^="/"] img')) {
+      if (isInLikesDialog(img)) continue;
       const link = img.closest('a[href^="/"]');
       if (!link) continue;
       const row = findModernCommentRow(link);
@@ -1309,7 +1313,10 @@
 
   function isInLikesDialog(node) {
     const dialog = closestModalRoot(node);
-    return Boolean(dialog && isLikesDialog(dialog));
+    if (!dialog) return false;
+    if (!scanLikesCache) return isLikesDialog(dialog);
+    if (!scanLikesCache.has(dialog)) scanLikesCache.set(dialog, isLikesDialog(dialog));
+    return scanLikesCache.get(dialog);
   }
 
   function positionLikesButton(button, dialog) {
@@ -1538,20 +1545,9 @@
 
   function noteActiveLikesDialog(dialog) {
     if (!dialog || !isVisible(dialog)) return false;
-    const signature = likesDialogSignature(dialog);
-    // A new row added while scrolling changes the first-8 signature of the
-    // SAME dialog. That must not clear the buttons collected so far. Only
-    // a different dialog element, or a signature change after the dialog
-    // was closed and reopened elsewhere, counts as a switch.
-    if (activeLikesDialog === dialog) {
-      if (signature && signature !== activeLikesDialogSignature) {
-        activeLikesDialogSignature = signature;
-      }
-      return false;
-    }
-    const changed = Boolean(activeLikesDialog || activeLikesDialogSignature);
+    if (activeLikesDialog === dialog) return false;
+    const changed = Boolean(activeLikesDialog);
     activeLikesDialog = dialog;
-    activeLikesDialogSignature = signature;
     if (changed) clearLikesButtonsForDialogChange();
     setCommentBadgesHidden(true);
     return changed;
@@ -1563,6 +1559,12 @@
       return;
     }
     const targetDialog = dialog || closestModalRoot(root) || root;
+    // The page observer already handles modal rows, including recycled hrefs.
+    // Only heading-based lists outside a modal need a second observer.
+    if (closestModalRoot(root)) {
+      if (likesAutoMarkObserver) stopLikesAutoMarkObserver();
+      return;
+    }
     const dialogChanged = likesAutoMarkObservedDialog !== targetDialog || likesDialogChanged(targetDialog);
     if (
       !dialogChanged &&
@@ -1667,7 +1669,9 @@
         }
         if (!username || !nameNode?.parentElement) continue;
 
-        if (ensureLikesButton(nameNode, username, dialog)) {
+        const badge = ensureLikesButton(nameNode, username, dialog);
+        if (badge) {
+          likesButtonOwners.get(badge).likesRow = row;
           if (likesAutoMarkEnabled && !likesRowSeen(row, username)) {
             markLikesRowSeen(row, username);
             queueLikesAutoAdd(username);
@@ -1703,16 +1707,17 @@
     return true;
   }
 
-  function scanFollowButtons(root) {
+  function scanFollowButtons(root, partial = false) {
     if (!root || typeof root.querySelectorAll !== "function") return;
     const scope = root;
-    if (!scope.isConnected || !isVisible(scope)) {
+    if (!scope.isConnected || (!partial && !isVisible(scope))) {
       if (likesAutoMarkObservedRoot === scope || likesAutoMarkObservedDialog === closestModalRoot(scope)) {
         stopLikesAutoMarkObserver();
       }
       return;
     }
-    if (likesAutoMarkEnabled) syncLikesAutoMarkObserver(scope, closestModalRoot(scope) || scope);
+    if (!partial && likesAutoMarkEnabled) syncLikesAutoMarkObserver(scope, closestModalRoot(scope) || scope);
+    let found = false;
     for (const follow of scope.querySelectorAll("button, [role=\"button\"]")) {
       if (!FOLLOW_LABELS.has((follow.textContent || "").trim().toLowerCase())) continue;
       if (!closestModalRoot(follow)) continue;
@@ -1720,21 +1725,29 @@
       let row = follow.parentElement;
       for (let depth = 0; row && depth < 8; depth += 1, row = row.parentElement) {
         if (row.querySelector("img") && row.querySelector('a[href^="/"]')) break;
+        if (partial && row === scope) return false;
       }
       if (!row) continue;
 
       const links = Array.from(row.querySelectorAll('a[href^="/"]'));
       const profileLink = links.find((link) => !link.querySelector("img")) || links[0] || null;
       const username = profileLink ? usernameFromHref(profileLink.getAttribute("href") || "") : null;
-      if (!username || !profileLink?.parentElement) continue;
+      if (!username || !profileLink?.parentElement) {
+        if (partial) return false;
+        continue;
+      }
 
-      if (ensureLikesButton(profileLink, username, closestModalRoot(profileLink)) && likesAutoMarkEnabled) {
-        if (!likesRowSeen(row, username)) {
+      const badge = ensureLikesButton(profileLink, username, closestModalRoot(profileLink));
+      if (badge) {
+        likesButtonOwners.get(badge).likesRow = row;
+        found = true;
+        if (likesAutoMarkEnabled && !likesRowSeen(row, username)) {
           markLikesRowSeen(row, username);
           queueLikesAutoAdd(username);
         }
       }
     }
+    return found;
   }
 
   function cleanupStaleButtons() {
@@ -1785,6 +1798,7 @@
     const layout = options.layout !== false;
     const full = options.full !== false;
     observerPaused = true;
+    scanLikesCache = new WeakMap();
     try {
       if (layout) {
         cleanupStaleButtons();
@@ -1820,6 +1834,10 @@
         // geöffnete Beitrag das gesamte Raster erneut.
         pendingCommentRoots.clear();
       }
+      if (full && !likesScanRoot && !likesAutoMarkEnabled) {
+        // A tab repair can run after the dialog was already opened.
+        likesScanRoot = findLikesRoots().filter(root => closestModalRoot(root)).at(-1) || null;
+      }
       if (likesScanRoot && likesScanRoot.isConnected) {
         const root = likesScanRoot;
         likesScanRoot = null;
@@ -1839,6 +1857,7 @@
     } catch (error) {
       lastScanError = String((error && error.message) || error);
     } finally {
+      scanLikesCache = null;
       lastScanAt = Date.now();
       observerPaused = false;
       if (observerDropped) {
@@ -2416,17 +2435,27 @@
           pendingCommentRoots.add(owner.row);
           queued++;
         } else {
+          if (owner.dialog === activeLikesDialog && owner.likesRow?.contains(link) &&
+              owner.dialog.contains(link) && isVisible(owner.dialog) && scanFollowButtons(owner.likesRow, true)) continue;
           likesScanRoot = owner.dialog;
           relevant = true;
         }
         continue;
       }
       for (const node of mutation.addedNodes || []) {
-        if (node.nodeType !== 1) continue;
+        if (node.nodeType !== 1) {
+          if (likesAutoMarkEnabled && activeLikesDialog?.contains(mutation.target)) scheduleLikesAutoMarkScan();
+          continue;
+        }
         if (node.matches?.(`.igbb-add-btn[${INJECTED_ATTR}], .igbb-avatar-wrap`)) continue;
         if (node.closest?.(`.igbb-add-btn[${INJECTED_ATTR}]`)) continue;
         const likesDialog = likesDialogOf(node);
         if (likesDialog?.isConnected && isVisible(likesDialog)) {
+          // Most scroll updates append complete rows. Keep the dialog scan
+          // for initial discovery and for rows assembled across mutations.
+          if (likesDialog === activeLikesDialog && node !== likesDialog &&
+              node.querySelector("img") && node.querySelector('a[href^="/"]') &&
+              scanFollowButtons(node, true)) continue;
           noteActiveLikesDialog(likesDialog);
           likesScanRoot = likesDialog;
           relevant = true;
@@ -2482,7 +2511,6 @@
       if (gone) {
         const old = activeLikesDialog;
         activeLikesDialog = null;
-        activeLikesDialogSignature = "";
         likesScanRoot = null;
         clearLikesButtonsForDialogChange();
         setCommentBadgesHidden(false);
@@ -2526,7 +2554,7 @@
         scrollPendingScan = false;
         scheduleCommentScan(false, false);
       }
-      if (likesAutoMarkEnabled) scheduleLikesAutoMarkScan();
+      if (likesAutoMarkEnabled && !activeLikesDialog?.isConnected) scheduleLikesAutoMarkScan();
     }, 120);
   }
   document.addEventListener("scroll", onScroll, true);
@@ -2616,7 +2644,7 @@
     processedUsers.clear();
     try { globalThis.SocialMediaCommentModeration?.clearMarks?.(document); } catch { /* ignore */ }
   };
-  ensureBlockListLoaded();
+  ensureBlockListLoaded().catch(() => {});
   ensureLikesAutoMarkLoaded().then(() => {
     if (!alive || !likesAutoMarkEnabled) return;
     scheduleCommentScan(true, true);

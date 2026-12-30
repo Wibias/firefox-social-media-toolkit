@@ -277,6 +277,7 @@ body:not(.ui-ready) .permission-banner {
 }
 
 .block-list {
+  overflow-anchor: none;
   max-height: 150px;
   overflow-y: auto;
   list-style: none;
@@ -297,7 +298,7 @@ body:not(.ui-ready) .permission-banner {
 }
 
 .block-list-item:last-child { border-bottom: none; }
-.block-list-item > span { overflow-wrap: anywhere; }
+.block-list-item > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .remove-btn {
   display: inline-grid;

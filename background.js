@@ -239,10 +239,6 @@ async function getAllBlockEntries() {
   return stored[BLOCK_LIST_KEY] || [];
 }
 
-async function removeUsernameFromBlockList(platform, username) {
-  return mutateBlockList(platform, username, "remove");
-}
-
 // Migrate legacy Sync preferences once; current preferences are local only.
 const LIKER_LOCAL_KEY = "smbLikerLocal";
 const LIKER_DEFAULTS = { enabled: false, delaySeconds: 3 };
@@ -369,10 +365,6 @@ async function applyResult(job, username, outcome) {
   job.debugLog.push(outcome.message);
   if (job.debugLog.length > 12) job.debugLog = job.debugLog.slice(-12);
 
-  if (type === "blocked" || type === "alreadyBlocked" || type === "skipped") {
-    await removeUsernameFromBlockList(job.platform, username);
-  }
-
   job.queue.shift();
   if (job.queue.length === 0) {
     job.status = "done";
@@ -387,7 +379,13 @@ async function applyResult(job, username, outcome) {
   job.processingUsername = null;
   job.processingStartedAt = null;
   job.updatedAt = Date.now();
-  await saveJob(job);
+  // Persist the advanced queue with its list edit, even if the background
+  // script is suspended immediately after this storage operation.
+  if (type === "blocked" || type === "alreadyBlocked" || type === "skipped") {
+    await mutateBlockList(job.platform, username, "remove", job);
+  } else {
+    await saveJob(job);
+  }
   return job;
 }
 

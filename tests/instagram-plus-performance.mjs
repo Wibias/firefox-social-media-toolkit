@@ -1031,9 +1031,13 @@ async function run() {
   assert.notEqual(restoredFirstBadge, firstLikesBadge, "the restored likes badge is a fresh DOM node");
   assert.ok(!observed.has(firstLikesBadge), "repaired badges release the old node");
 
+  const firstName = firstLikesRow.querySelectorAll("a")[1];
+  const beforeAppend = firstName.rectReads;
   const secondLikesRow = makeLikesRow("liker_two", 110);
-  context.__SMB_IG_FORCE_SCAN__();
-  await new Promise((resolve) => setTimeout(resolve, 450));
+  documentEvents.get("scroll")();
+  pageObserver([{ target: likesList, addedNodes: [secondLikesRow], removedNodes: [] }]);
+  await new Promise((resolve) => setTimeout(resolve, 750));
+  assert.equal(firstName.rectReads, beforeAppend, "appending likes must not remeasure existing rows");
   assert.ok(
     blockList.some((entry) => entry.platform === "instagram" && entry.username === "liker_two"),
     "scrolling in a likes dialog adds newly visible likers"
@@ -1053,6 +1057,7 @@ async function run() {
   recycledNameLink.ownText = "liker_recycled";
   pageObserver([{ type: "attributes", attributeName: "href", target: recycledNameLink }]);
   await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(firstName.rectReads, beforeAppend, "recycling a likes link must not remeasure unrelated rows");
   assert.ok(!previousBadge.isConnected, "reusing a link releases its outdated click handler");
   assert.ok(
     body.querySelector('.igbb-likes-floating[data-igbb-btn="liker_recycled"]'),
