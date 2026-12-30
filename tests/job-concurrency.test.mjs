@@ -417,3 +417,22 @@ test("removing a request in flight stops further dispatch while retaining the ot
   await e.run('processQueue("instagram")');
   assert.equal(e.requests.length, 1);
 });
+
+test("confirmed Instagram results persist queue and list in one storage update", async () => {
+  const e = await setup({ instagram: ["alpha", "beta"], x: ["alpha"] });
+  await e.run('startJob("instagram",["alpha","beta"],1000,7)');
+  const running = e.run('processQueue("instagram")');
+  await e.waitFor(1);
+  const storage = e.run("browser.storage.local");
+  const save = storage.set;
+  const writes = [];
+  storage.set = data => {
+    writes.push(structuredClone(data));
+    return save(data);
+  };
+  e.requests[0].resolve({ type: "blocked", message: "ok" });
+  await running;
+  const update = writes.find(data => data.blockList);
+  assert.deepEqual(update["smb-job:instagram"]?.queue, ["beta"]);
+  assert.deepEqual(e.state.blockList, [{platform:"instagram",username:"beta"}, {platform:"x",username:"alpha"}]);
+});

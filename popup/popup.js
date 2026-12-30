@@ -163,31 +163,82 @@ function setRunningUi(isRunning) {
   blockListEl.querySelectorAll("button").forEach((b) => { b.disabled = isRunning; });
 }
 
+// Keep the full scroll range, but mount only the visible rows and a buffer.
+// Reuse overlapping rows so scrolling by keyboard preserves the focused button.
+const BLOCK_ROW_HEIGHT = 45;
+const BLOCK_BUFFER = 8;
+const BLOCK_VISIBLE_ROWS = 4; // 150px list viewport
+let blockNames = [];
+let blockPlatform = null;
+let blockStart = -1;
+
 function renderBlockList(list) {
-  const platform = activePlatform;
-  blockListEl.innerHTML = "";
+  if (blockPlatform !== activePlatform) {
+    blockListEl.scrollTop = 0;
+    blockPlatform = activePlatform;
+    blockListEl.replaceChildren();
+  }
+  blockNames = list;
   emptyListEl.hidden = list.length > 0;
   clearBtn.hidden = list.length === 0;
   listCountEl.textContent = list.length + " Account" + (list.length === 1 ? "" : "s");
-  for (const username of list) {
-    const item = document.createElement("li");
-    item.className = "block-list-item";
-    const name = document.createElement("span");
-    name.textContent = "@" + username;
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "remove-btn";
-    removeBtn.textContent = "\u00D7";
-    removeBtn.title = "Entfernen";
-    removeBtn.setAttribute("aria-label", "@" + username + " entfernen");
-    removeBtn.addEventListener("click", async () => {
-      if (platform !== activePlatform) return;
-      await removeFromBlockList(username);
-      await refreshBlockList();
-    });
-    item.append(name, removeBtn);
-    blockListEl.appendChild(item);
+  blockStart = -1;
+  renderBlockWindow();
+}
+
+function renderBlockWindow() {
+  const platform = blockPlatform;
+  const total = blockNames.length;
+  const first = Math.min(Math.floor(blockListEl.scrollTop / BLOCK_ROW_HEIGHT), total - BLOCK_VISIBLE_ROWS);
+  const start = Math.max(0, first - BLOCK_BUFFER);
+  if (start === blockStart) return;
+  blockStart = start;
+  const end = Math.min(total, start + BLOCK_VISIBLE_ROWS + 1 + 2 * BLOCK_BUFFER);
+  const visible = new Set(blockNames.slice(start, end));
+  for (const item of Array.from(blockListEl.children)) {
+    if (!visible.has(item.dataset.username)) item.remove();
   }
+  let cursor = blockListEl.firstElementChild;
+  for (let index = start; index < end; index++) {
+    const username = blockNames[index];
+    const item = cursor?.dataset.username === username ? cursor : createBlockRow(platform, username);
+    item.setAttribute("aria-posinset", index + 1);
+    item.setAttribute("aria-setsize", total);
+    item.style.marginTop = index === start ? start * BLOCK_ROW_HEIGHT + "px" : "";
+    item.style.marginBottom = index === end - 1 ? (total - end) * BLOCK_ROW_HEIGHT + "px" : "";
+    if (item !== cursor) blockListEl.insertBefore(item, cursor);
+    cursor = item.nextElementSibling;
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling;
+    cursor.remove();
+    cursor = next;
+  }
+}
+
+blockListEl.addEventListener("scroll", renderBlockWindow, { passive: true });
+
+function createBlockRow(platform, username) {
+  const item = document.createElement("li");
+  item.className = "block-list-item";
+  item.dataset.username = username;
+  item.style.height = BLOCK_ROW_HEIGHT + "px";
+  const name = document.createElement("span");
+  name.textContent = "@" + username;
+  name.title = name.textContent;
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "remove-btn";
+  removeBtn.textContent = "\u00D7";
+  removeBtn.title = "Entfernen";
+  removeBtn.disabled = clearBtn.disabled;
+  removeBtn.setAttribute("aria-label", "@" + username + " entfernen");
+  removeBtn.addEventListener("click", async () => {
+    if (platform !== activePlatform) return;
+    await removeFromBlockList(username);
+  });
+  item.append(name, removeBtn);
+  return item;
 }
 
 function renderJob(job) {
@@ -505,7 +556,6 @@ likesAutoMarkEnabledEl?.addEventListener("change", async () => {
 
 clearBtn.addEventListener("click", async () => {
   await clearBlockList();
-  await refreshBlockList();
 });
 
 async function startModerationFromPopup(retryUsername = null) {
@@ -602,7 +652,10 @@ delayEl.addEventListener("change", async () => {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes[BLOCK_LIST_KEY]) refreshBlockList();
+  if (changes[BLOCK_LIST_KEY]) {
+    listRead++;
+    renderBlockList(platformUsernames(changes[BLOCK_LIST_KEY].newValue, activePlatform));
+  }
   if (changes[LIKES_AUTO_MARK_KEY] && likesAutoMarkEnabledEl) {
     likesAutoMarkEnabledEl.checked = changes[LIKES_AUTO_MARK_KEY].newValue === true;
   }
