@@ -163,7 +163,6 @@ function setRunningUi(isRunning) {
   blockListEl.querySelectorAll("button").forEach((b) => { b.disabled = isRunning; });
 }
 
-// Keep the full scroll range, but mount only the visible rows and a buffer.
 // Reuse overlapping rows so scrolling by keyboard preserves the focused button.
 const BLOCK_ROW_HEIGHT = 45;
 const BLOCK_BUFFER = 8;

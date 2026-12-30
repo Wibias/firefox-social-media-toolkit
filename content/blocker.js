@@ -1545,7 +1545,6 @@
 
   function noteActiveLikesDialog(dialog) {
     if (!dialog || !isVisible(dialog)) return false;
-    // Appending or recycling rows in the same dialog keeps its badges.
     if (activeLikesDialog === dialog) return false;
     const changed = Boolean(activeLikesDialog);
     activeLikesDialog = dialog;
