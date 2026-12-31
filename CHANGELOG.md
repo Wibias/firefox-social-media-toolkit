@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.12.8 (release candidate)
+
+- Keep blocking accounts when Firefox reports an unchanged login cookie late or as a single update.
+- Continue an Instagram block queue when a renewed session token and the user ID cookie both match the original account. The queue still stops on logout, account changes or an unverified token change.
+
 ## 2.12.7 (release candidate)
 
 - Keep large block lists responsive by rendering only the visible accounts and nearby rows in the popup.
