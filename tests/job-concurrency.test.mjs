@@ -226,6 +226,7 @@ for (const [label, replacement, expected] of [
     const cookie = {name:"auth_token",domain:".x.com",storeId:"firefox-container-1",path:"/",value:"original"};
     const notify = change => e.run("onJobAuthCookieChanged(" + JSON.stringify(change) + ")");
     const overwriteCookie = replacement?.value === "new-login" ? {...cookie,value:replacement.value} : cookie;
+    if (!replacement) e.run("browser.cookies.getAll = async () => []");
     await new Promise(resolve => setTimeout(resolve, 5));
     const overwritten = notify({cookie:overwriteCookie,removed:true,cause:"overwrite"});
     const next = e.run('processQueue("x")');
@@ -244,6 +245,54 @@ for (const [label, replacement, expected] of [
     }
     assert.ok(!JSON.stringify([e.state,e.session]).includes('"original"'));
     assert.ok(!JSON.stringify([e.state,e.session]).includes('"new-login"'));
+  });
+}
+
+for (const [label, delay] of [["standalone", null], ["late", 250]]) {
+  test("unchanged Instagram session continues after " + label + " cookie notification", async () => {
+    const e = await setup({instagram:["fixture"]});
+    await e.run('startJob("instagram",["fixture"],1000,7)');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const cookie = (await e.run('browser.cookies.getAll({domain:"instagram.com"})'))[0];
+    const notify = (removed,cause) => e.run("onJobAuthCookieChanged("+JSON.stringify({cookie,removed,cause})+")");
+    if (delay) {
+      const pending = notify(true,"overwrite");
+      await new Promise(resolve => setTimeout(resolve, delay));
+      await pending;
+    }
+    await notify(false,"explicit");
+    assert.equal(e.state["smb-job:instagram"].status,"running");
+    const next = e.run('processQueue("instagram")');
+    await e.waitFor(1);
+    e.requests[0].resolve({type:"blocked",message:"ok"});
+    await next;
+    assert.equal(e.state["smb-job:instagram"].status,"done");
+  });
+}
+
+for (const [label, token, user, expected] of [
+  ["same account", "123%3Anew", "123", "running"],
+  ["new account", "456%3Anew", "456", "stopped"],
+  ["old user cookie during switch", "456%3Anew", "123", "stopped"],
+  ["changed user cookie", "123%3Anew", "456", "stopped"],
+  ["unknown format", "opaque", "123", "stopped"],
+]) {
+  test("Instagram session rotation: " + label, async () => {
+    const e = await setup({instagram:["fixture"]});
+    const base = (await e.run('browser.cookies.getAll({domain:"instagram.com"})'))[0];
+    const setCookies = (session,id) => {
+      const cookies = [{...base,value:session},{...base,name:"ds_user_id",value:id,httpOnly:false}];
+      e.run("browser.cookies.getAll = async () => "+JSON.stringify(cookies));
+      return cookies[0];
+    };
+    setCookies("123:old","123");
+    await e.run('startJob("instagram",["fixture"],1000,7)');
+    await new Promise(resolve => setTimeout(resolve,5));
+    const cookie = setCookies(token,user);
+    await e.run("onJobAuthCookieChanged("+JSON.stringify({cookie,removed:false,cause:"explicit"})+")");
+    assert.equal(e.state["smb-job:instagram"].status,expected);
+    assert.deepEqual(e.state["smb-job:instagram"].queue,["fixture"]);
+    assert.ok(!JSON.stringify([e.state,e.session]).includes(token));
   });
 }
 
