@@ -992,47 +992,81 @@ async function authCookieDigest(salt, value) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,"0")).join("");
 }
 
+async function jobAuthCookies(job) {
+  const rows = await Promise.all(JOB_AUTH_COOKIES[job.platform].domains.map(domain =>
+    browser.cookies.getAll({domain,storeId:job.executionContext.cookieStoreId})));
+  return rows.flat();
+}
+
+// Require both Instagram cookies to identify the same account in the same scope.
+// Either cookie can briefly belong to the previous account during a switch.
+function instagramAccountCookie(cookies, session) {
+  if (session?.name !== "sessionid") return;
+  const id = /^([1-9]\d*)(?::|%3a).+/i.exec(session.value)?.[1];
+  if (!id) return;
+  const matches = cookies.filter(cookie => cookie.name === "ds_user_id" &&
+    cookie.storeId === session.storeId && cookie.domain === session.domain &&
+    cookie.path === session.path && cookie.firstPartyDomain === session.firstPartyDomain &&
+    cookie.partitionKey?.topLevelSite === session.partitionKey?.topLevelSite &&
+    cookie.partitionKey?.hasCrossSiteAncestor === session.partitionKey?.hasCrossSiteAncestor);
+  if (matches.length === 1 && matches[0].value === id) return matches[0];
+}
+
 async function captureJobAuthBaseline(job) {
   const rule = JOB_AUTH_COOKIES[job.platform];
   if (!rule || !browser.cookies?.getAll || !browser.storage.session) return;
   try {
     const salt = crypto.randomUUID();
-    const rows = await Promise.all(rule.domains.map(domain =>
-      browser.cookies.getAll({domain,storeId:job.executionContext.cookieStoreId})));
+    const cookies = await jobAuthCookies(job);
     const digests = Object.create(null);
-    for (const cookie of rows.flat()) {
+    const accountKeys = Object.create(null);
+    for (const cookie of cookies) {
       if (rule.names.includes(cookie.name) && typeof cookie.value === "string" && cookie.value) {
-        digests[authCookieIdentity(cookie)] = await authCookieDigest(salt,cookie.value);
+        const key = authCookieIdentity(cookie);
+        digests[key] = await authCookieDigest(salt,cookie.value);
+        const account = job.platform === "instagram" && instagramAccountCookie(cookies,cookie);
+        if (account) accountKeys[key] = authCookieIdentity(account);
       }
     }
-    await browser.storage.session.set({[JOB_AUTH_BASELINE_KEY + ":" + job.platform]:{jobId:job.id,capturedAt:Date.now(),salt,digests}});
+    await browser.storage.session.set({[JOB_AUTH_BASELINE_KEY + ":" + job.platform]:{jobId:job.id,capturedAt:Date.now(),salt,digests,accountKeys}});
   } catch {
   }
 }
 
 async function isConfirmedAuthRefresh(job, key, replacement, receivedAt) {
-  if (typeof replacement !== "string" || !replacement) return false;
   try {
     const baselineKey = JOB_AUTH_BASELINE_KEY + ":" + job.platform;
     const stored = await browser.storage.session.get(baselineKey);
     const baseline = stored[baselineKey];
-    return baseline?.jobId === job.id && baseline.capturedAt < receivedAt && Boolean(baseline.digests[key]) &&
-      baseline.digests[key] === await authCookieDigest(baseline.salt,replacement);
+    if (baseline?.jobId !== job.id || baseline.capturedAt >= receivedAt || !baseline.digests[key]) return false;
+    const matches = async value => typeof value === "string" && Boolean(value) &&
+      baseline.digests[key] === await authCookieDigest(baseline.salt,value);
+    if (await matches(replacement)) return true;
+    // A delayed or missing second event is inconclusive. Check the actual store.
+    const accountKey = baseline.accountKeys?.[key];
+    if (replacement !== false && (!accountKey || !replacement)) return false;
+    const cookies = await jobAuthCookies(job);
+    const current = cookies.find(cookie => authCookieIdentity(cookie) === key);
+    if (!current || (replacement !== false && current.value !== replacement)) return false;
+    if (replacement === false && await matches(current.value)) return true;
+    const account = accountKey && instagramAccountCookie(cookies,current);
+    return Boolean(account) && authCookieIdentity(account) === accountKey &&
+      baseline.digests[accountKey] === await authCookieDigest(baseline.salt,account.value);
   } catch {
     return false;
   }
 }
 
-function waitForAuthReplacement(key) {
+function waitForAuthReplacement(key,identity) {
   return new Promise(resolve => {
     const finish = same => {
       clearTimeout(timer);
-      if (pendingAuthOverwrites.get(key) === complete) pendingAuthOverwrites.delete(key);
+      if (pendingAuthOverwrites.get(key)?.complete === complete) pendingAuthOverwrites.delete(key);
       resolve(same);
     };
     const timer = setTimeout(() => finish(false), 200);
     const complete = candidate => finish(typeof candidate === "string" ? candidate : null);
-    pendingAuthOverwrites.set(key, complete);
+    pendingAuthOverwrites.set(key, {identity,complete});
   });
 }
 
@@ -1049,21 +1083,24 @@ function onJobAuthCookieChanged(change) {
   const { cookie, cause, removed } = change;
   const receivedAt = Date.now();
   const key = authCookieIdentity(cookie);
-  const pending = pendingAuthOverwrites.get(key);
+  const pendingKey = JSON.stringify([platforms,storeId,name]);
+  const pending = pendingAuthOverwrites.get(pendingKey);
   if (pending && removed === false && cause === "explicit") {
-    pending(cookie.value);
+    pending.complete(pending.identity === key ? cookie.value : null);
     return;
   }
-  if (pending) pending(false);
+  if (pending) pending.complete(null);
   const unchanged = removed === true && cause === "overwrite" &&
     typeof cookie.value === "string" && cookie.value.length > 0 &&
     typeof cookie.path === "string"
-    ? waitForAuthReplacement(key) : null;
+    ? waitForAuthReplacement(pendingKey,key) : null;
   return Promise.all(platforms.map(platform => serializeJob(platform, async () => {
     const job = await getJob(platform);
     if (job?.status !== "running" ||
         job.executionContext?.cookieStoreId !== storeId) return;
-    if (unchanged && await isConfirmedAuthRefresh(job,key,await unchanged,receivedAt)) return;
+    const explicit = removed === false && cause === "explicit";
+    if ((unchanged || explicit) &&
+        await isConfirmedAuthRefresh(job,key,explicit ? cookie.value : await unchanged,receivedAt)) return;
     job.status = "stopped";
     job.lastMessage = "Anmeldesitzung hat sich geändert. Bitte Konto prüfen und Blockierung erneut starten.";
     job.processingUsername = null;
