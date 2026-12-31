@@ -998,7 +998,6 @@ async function jobAuthCookies(job) {
   return rows.flat();
 }
 
-// Require both Instagram cookies to identify the same account in the same scope.
 // Either cookie can briefly belong to the previous account during a switch.
 function instagramAccountCookie(cookies, session) {
   if (session?.name !== "sessionid") return;
