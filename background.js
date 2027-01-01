@@ -381,7 +381,8 @@ async function applyResult(job, username, outcome) {
   job.updatedAt = Date.now();
   // Persist the advanced queue with its list edit, even if the background
   // script is suspended immediately after this storage operation.
-  if (type === "blocked" || type === "alreadyBlocked" || type === "skipped") {
+  if (type === "blocked" || type === "alreadyBlocked" ||
+      (type === "skipped" && job.platform !== "instagram")) {
     await mutateBlockList(job.platform, username, "remove", job);
   } else {
     await saveJob(job);
@@ -510,10 +511,10 @@ async function processQueue(platform) {
       }
       // A user may have removed later entries while this request was in flight.
       job.queue = current.queue;
-      // Instagram holds the whole account on feedback_required. The session API is dead
-      // for now, so keep the queue alive by clicking through the profile menu instead.
+      // A profile API 404 ("missing") can still resolve in the Instagram tab.
+      // Retry the same queue entry through the menu before recording a result.
       if (
-        outcome.type === "feedbackRequired" &&
+        outcome.type === "missing" &&
         job.platform === "instagram" &&
         job.mode !== "manual"
       ) {
@@ -531,9 +532,13 @@ async function processQueue(platform) {
         return;
       }
 
-      if (outcome.type === "login" || outcome.type === "feedbackRequired") {
+      const instagramHold = platform === "instagram" && (rateLimited || outcome.type === "feedbackRequired");
+      if (outcome.type === "login" || outcome.type === "feedbackRequired" || instagramHold) {
         job.status = "stopped";
-        job.lastMessage = outcome.message;
+        job.lastMessage = instagramHold
+          ? "Instagram-Limit erkannt. Pausiert bei @" + username + ". Bitte später erneut starten."
+          : outcome.message;
+        if (instagramHold) pushDebugLog(job, outcome.message);
         job.processingUsername = null;
         job.processingStartedAt = null;
         job.updatedAt = Date.now();

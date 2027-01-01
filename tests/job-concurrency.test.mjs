@@ -51,6 +51,27 @@ test("different platforms dispatch independently, while a second job on the same
   assert.equal(e.state["smb-job:twitch"].status,"done");
 });
 
+for (const type of ["feedbackRequired", "rateLimited", "skipped", "error", "blocked"]) {
+  test("Instagram queue preserves unconfirmed accounts: " + type, async () => {
+    const e = await setup({ instagram: ["alpha", "beta"] });
+    await e.run('startJob("instagram",["alpha","beta"],1000,8)');
+    const pending = e.run('processQueue("instagram")');
+    await e.waitFor(1);
+    e.requests[0].resolve({ type, message: type });
+    await pending;
+    const job = e.state["smb-job:instagram"];
+    const paused = ["feedbackRequired", "rateLimited"].includes(type);
+    assert.equal(job.status, paused ? "stopped" : "running");
+    assert.deepEqual(job.queue, paused ? ["alpha","beta"] : ["beta"]);
+    assert.equal(job.stats.blocked, type === "blocked" ? 1 : 0);
+    assert.deepEqual(e.state.blockList.map(row => row.username), type === "blocked" ? ["beta"] : ["alpha","beta"]);
+    if (paused) {
+      await e.run('processQueue("instagram")');
+      assert.equal(e.requests.length, 1);
+    }
+  });
+}
+
 test("rate limit and account changes hold only the affected platform", async () => {
   const e=await setup({x:["alpha","another"],twitch:["beta","gamma"]});
   await e.run('startJob("x",["alpha","another"],1000,7)');

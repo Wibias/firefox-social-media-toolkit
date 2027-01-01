@@ -248,8 +248,9 @@ function addDialog(body, items) {
   return { dialog, buttons };
 }
 
-async function testClicksMenuBlockThenConfirmation() {
-  const { body, listener } = loadManualScript();
+async function testClicksMenuBlockThenConfirmation(notice = null, expected = "blocked") {
+  const { body, listener, api } = loadManualScript();
+  api.timings.verifyTimeout = 30;
   const header = profileHeader(body).header;
   const clicks = [];
 
@@ -265,6 +266,11 @@ async function testClicksMenuBlockThenConfirmation() {
           ["Block", () => {
             clicks.push("confirm-block");
             confirm.dialog.remove();
+            if (notice !== null) {
+              body.append(new FakeElement("h2", {}, notice));
+              body.append(new FakeElement("button", {}, "Unblock"));
+              return;
+            }
             header.append(new FakeElement("button", { "aria-label": "Unblock" }, "Unblock"));
           }],
         ]);
@@ -280,7 +286,7 @@ async function testClicksMenuBlockThenConfirmation() {
     username: "target",
   });
 
-  assert.equal(outcome.type, "blocked", outcome.message);
+  assert.equal(outcome.type, expected, outcome.message);
   assert.deepEqual(clicks, ["options", "menu-block", "confirm-block"]);
 }
 
@@ -321,19 +327,34 @@ async function testMenuUnblockCountsAsAlreadyBlocked() {
   assert.equal(outcome.type, "alreadyBlocked", outcome.message);
 }
 
-async function testMissingAccountIsSkipped() {
+async function testMissingAccountIsSkipped(tag, text) {
   const { body, listener, api } = loadManualScript();
-  body.append(new FakeElement("h2", {}, "Sorry, this page isn't available."));
+  body.append(new FakeElement("main")).append(new FakeElement(tag, {}, text));
+  // A visible error should resolve on the first poll, without a timer.
+  api.timings.stepFast = 100;
 
-  assert.equal(api.looksLikeNotFound(), true, "not-found page was not detected");
-
-  const outcome = await listener({
+  const pending = listener({
     type: "instagram-manual-action",
     action: "block",
     username: "target",
   });
+  const outcome = await Promise.race([pending, new Promise(resolve => setImmediate(resolve))]);
+  assert.equal(outcome?.type, "skipped", text);
+}
 
-  assert.equal(outcome.type, "skipped", outcome.message);
+async function testSlowProfileWithUnavailableBio() {
+  const { body, api } = loadManualScript();
+  const pending = api.blockCurrentProfile("target");
+  const { header } = profileHeader(body, { unblocked: true });
+  header.append(new FakeElement("span", {}, "This account doesn’t exist"));
+  assert.equal((await pending).type, "alreadyBlocked");
+}
+
+async function testDelayedMissingMessage() {
+  const { body, api } = loadManualScript();
+  const pending = api.blockCurrentProfile("target");
+  body.append(new FakeElement("div", {}, "This page isn’t available right now"));
+  assert.equal((await pending).type, "skipped");
 }
 
 async function testLoginWallIsReported() {
@@ -385,9 +406,19 @@ async function testRefusesToClickOnAnotherProfile() {
 }
 
 await testClicksMenuBlockThenConfirmation();
+await testClicksMenuBlockThenConfirmation("", "error");
+await testClicksMenuBlockThenConfirmation("Du hast das Limit erreicht", "rateLimited");
+await testClicksMenuBlockThenConfirmation("Try again later", "rateLimited");
 await testReportsAlreadyBlockedWithoutOpeningMenu();
 await testMenuUnblockCountsAsAlreadyBlocked();
-await testMissingAccountIsSkipped();
+await testMissingAccountIsSkipped("h2", "Sorry, this page isn't available.");
+await testMissingAccountIsSkipped("span", "This profile is not available");
+await testMissingAccountIsSkipped("div", "This account doesn’t exist");
+await testMissingAccountIsSkipped("span", "This page doesnt exist");
+await testMissingAccountIsSkipped("span", "Not available");
+await testMissingAccountIsSkipped("div", "Dieses Profil existiert nicht mehr.");
+await testDelayedMissingMessage();
+await testSlowProfileWithUnavailableBio();
 await testLoginWallIsReported();
 await testMissingOptionsButtonIsAnError();
 await testRefusesToClickOnAnotherProfile();

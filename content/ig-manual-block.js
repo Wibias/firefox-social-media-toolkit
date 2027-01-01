@@ -56,15 +56,9 @@
   ]);
   const CANCEL_LABELS = new Set(["cancel", "abbrechen", "zurück", "zurueck"]);
 
-  const NOT_FOUND_MARKERS = [
-    "isn't available",
-    "isnt available",
-    "is not available",
-    "may be broken",
-    "nicht verfügbar",
-    "nicht verfuegbar",
-    "seite existiert nicht",
-  ];
+  const MISSING_PROFILE = /\b(?:page|account|profile|user)\s+(?:isn'?t available|(?:is )?not available|doesn'?t exist|does not exist|not found|is unavailable)\b/;
+  const MISSING_PROFILE_DE = /\b(?:seite|konto|account|profil|benutzer)\s+(?:existiert nicht|(?:ist )?(?:derzeit |aktuell |leider )?nicht (?:mehr )?verf(?:ü|ue)gbar|wurde nicht gefunden)\b/;
+  const MISSING_NOTICE = /^(?:not available|doesn'?t exist|does not exist|nicht verf(?:ü|ue)gbar|existiert nicht)[.!]?$/m;
 
   const LOGIN_MARKERS = ["log in", "einloggen", "anmelden"];
 
@@ -174,12 +168,6 @@
     return roots;
   }
 
-  function searchRoots() {
-    const roots = visibleRoots(MENU_ROOT_SELECTOR);
-    if (document.body) roots.push(document.body);
-    return roots;
-  }
-
   function findOptionsButton() {
     for (const node of visibleRoots(OPTIONS_BUTTON_SELECTORS)) {
       return clickTargetFor(node) || node;
@@ -194,7 +182,7 @@
 
   function findMenu() {
     let seen = [];
-    for (const root of searchRoots()) {
+    for (const root of visibleRoots(MENU_ROOT_SELECTOR)) {
       const entries = entriesIn(root);
       if (!entries.length) continue;
       const block = pickEntry(entries, BLOCK_LABELS);
@@ -225,17 +213,20 @@
   }
 
   function blockedStateVisible() {
-    for (const entry of entriesIn(document.body)) {
-      if (UNBLOCK_LABELS.has(entry.label)) return true;
-    }
-    for (const node of visibleRoots("h1, h2, h3")) {
+    return visibleRoots('main header, [role="main"] header').some(header =>
+      Boolean(pickEntry(entriesIn(header), UNBLOCK_LABELS)));
+  }
+
+  const rateLimit = result("rateLimited", "Instagram-Limit im Profil angezeigt");
+
+  function checkRateLimit() {
+    const notices = visibleRoots(MENU_ROOT_SELECTOR + ', [role="alert"], [role="status"], h1, h2, h3');
+    for (const node of notices) {
       const text = nodeText(node);
-      if (!text || text.length > 60) continue;
-      if (text === "blocked" || text === "blockiert" || text.startsWith("you blocked") || text.startsWith("du hast")) {
-        return true;
+      if (/try again later|please wait a few minutes|we (?:restrict|limit) how often|too many requests|try again in a few minutes|limit erreicht|später (?:noch einmal |erneut |nochmal )?versuchen|versuch(?:e)? es (?:bitte )?später|wir (?:beschränken|schränken ein|begrenzen),? wie oft|warte (?:bitte )?ein paar minuten/.test(text)) {
+        throw rateLimit;
       }
     }
-    return false;
   }
 
   function pageMarkerText() {
@@ -250,8 +241,14 @@
   }
 
   function looksLikeNotFound() {
-    const text = pageMarkerText();
-    return NOT_FOUND_MARKERS.some((marker) => text.includes(marker));
+    // Error pages also use plain divs and spans. Never interpret a loaded
+    // profile's bio or captions as a missing account.
+    if (document.querySelector(PROFILE_READY_SELECTORS)) return false;
+    const root = document.querySelector('main, [role="main"]') || document.body;
+    const lines = (root?.innerText || "").toLowerCase().replace(/[’‘]/g, "'");
+    const text = lines.replace(/\s+/g, " ");
+    return MISSING_PROFILE.test(text) || MISSING_PROFILE_DE.test(text) ||
+      MISSING_NOTICE.test(lines.trim()) || text.includes("the link you followed may be broken");
   }
 
   function looksLikeLoginWall() {
@@ -263,6 +260,7 @@
   async function waitForProfile() {
     const startedAt = Date.now();
     while (Date.now() - startedAt < timings.profileTimeout) {
+      checkRateLimit();
       if (looksLikeLoginWall()) return "login";
       if (looksLikeNotFound()) return "missing";
       let ready = false;
@@ -354,14 +352,25 @@
   async function waitFor(getValue, timeoutMs) {
     const startedAt = Date.now();
     while (Date.now() - startedAt < timeoutMs) {
+      checkRateLimit();
       const value = getValue();
       if (value) return value;
       await sleep(pollDelay(startedAt));
     }
+    checkRateLimit();
     return getValue() || null;
   }
 
   async function blockCurrentProfile(rawUsername) {
+    try {
+      return await attemptBlock(rawUsername);
+    } catch (error) {
+      if (error === rateLimit) return rateLimit;
+      throw error;
+    }
+  }
+
+  async function attemptBlock(rawUsername) {
     const handle = String(rawUsername || "").replace(/^@+/, "").trim().toLowerCase();
     if (!handle) return result("skipped", "Leerer Username");
 
@@ -376,6 +385,7 @@
     }
 
     const profileState = await waitForProfile();
+    if (pageHandle() !== handle) return result("error", "Profil gewechselt");
     if (profileState === "login") return result("login", "Instagram-Login erforderlich (manueller Modus)");
     if (profileState === "missing") return result("skipped", "@" + handle + " nicht gefunden");
     if (profileState !== "ready") {
@@ -387,6 +397,7 @@
     }
 
     const menu = await openOptionsMenu();
+    if (pageHandle() !== handle) return result("error", "Profil gewechselt");
     if (!menu) {
       return result(
         "error",
@@ -412,6 +423,7 @@
       confirm = await waitFor(findConfirmBlock, timings.confirmTimeout);
       if (confirm) break;
       const alreadyDone = await waitFor(blockedStateVisible, 2000);
+      if (pageHandle() !== handle) return result("error", "Profil gewechselt");
       if (alreadyDone) return result("blocked", "@" + handle + " blockiert");
     }
 
@@ -422,11 +434,11 @@
       );
     }
 
+    if (pageHandle() !== handle) return result("error", "Profil gewechselt");
     pressElement(confirm.target);
     const verified = await waitFor(blockedStateVisible, timings.verifyTimeout);
-    if (!verified) {
-      log("Blockieren ohne sichtbare UI-Bestätigung:", handle);
-      return result("blocked", "@" + handle + " blockiert (UI-Bestätigung nicht sichtbar)");
+    if (!verified || pageHandle() !== handle) {
+      return result("error", "@" + handle + ": Blockierung nicht bestätigt");
     }
     return result("blocked", "@" + handle + " blockiert");
   }

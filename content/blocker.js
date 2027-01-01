@@ -1958,8 +1958,20 @@
     return String(parsed.json?.message || "").toLowerCase() === "login_required";
   }
 
-  function isGenuineRateLimit(response) {
-    return Number(response.status) === 429;
+  function instagramHold(response, json) {
+    const message = [json?.message, json?.error_type, json?.feedback_title].join(" ");
+    if (message.includes("feedback_required") || json?.feedback_required === true) {
+      return result("feedbackRequired", "Instagram feedback_required — Job gestoppt.");
+    }
+    if (response.status === 429 || /rate[_ ]?limit|too many requests|please wait a few minutes|try again later/i.test(message)) {
+      return result("rateLimited", "Instagram-Limit erkannt (HTTP " + response.status + ")");
+    }
+    return null;
+  }
+
+  function confirmsBlock(user) {
+    const flags = [user?.friendship_status?.blocking, user?.blocking, user?.blocked_by_viewer];
+    return flags.includes(true) && !flags.includes(false);
   }
 
   function escapeRegExp(value) {
@@ -1976,45 +1988,17 @@
     const want = String(username || "").toLowerCase();
     const escaped = escapeRegExp(want);
     const blob = decodeEmbeddedJson(html);
-    const scoped =
-      blob.match(
-        new RegExp(
-          `"username"\\s*:\\s*"${escaped}"[\\s\\S]{0,2000}?"(?:id|pk|pk_id)"\\s*:\\s*"?(\\d{2,})`,
-          "i"
-        )
-      ) ||
-      blob.match(
-        new RegExp(
-          `"(?:id|pk|pk_id)"\\s*:\\s*"?(\\d{2,})[\\s\\S]{0,2000}?"username"\\s*:\\s*"${escaped}"`,
-          "i"
-        )
-      ) ||
-      blob.match(
-        new RegExp(
-          `"username"\\s*:\\s*"${escaped}"[\\s\\S]{0,2000}?"(?:id|pk|pk_id)"\\s*:\\s*(\\d{2,})`,
-          "i"
-        )
-      );
-    const pageId = blob.match(/"logging_page_id"\s*:\s*"profilePage_(\d{2,})"/i) ||
-      blob.match(/profilePage_(\d{2,})/);
-    const userId = scoped?.[1] || (blob.toLowerCase().includes(want) ? pageId?.[1] : "");
-    if (!userId) return null;
-    const alreadyBlocked = new RegExp(
-      `"username"\\s*:\\s*"${escaped}"[\\s\\S]{0,2000}?"blocked_by_viewer"\\s*:\\s*true`,
-      "i"
-    ).test(blob) ||
-      new RegExp(
-        `"blocked_by_viewer"\\s*:\\s*true[\\s\\S]{0,2000}?"username"\\s*:\\s*"${escaped}"`,
-        "i"
-      ).test(blob) ||
-      new RegExp(
-        `"username"\\s*:\\s*"${escaped}"[\\s\\S]{0,2000}?"blocking"\\s*:\\s*true`,
-        "i"
-      ).test(blob);
-    return {
-      userId: String(userId),
-      alreadyBlocked,
-    };
+    // Never combine the target's name with a suggested account's ID or flags.
+    const name = new RegExp('"username"\\s*:\\s*"' + escaped + '"', "i");
+    for (const [record] of blob.matchAll(/[^{}<>]+/g)) {
+      if (!name.test(record)) continue;
+      const userId = record.match(/"(?:id|pk|pk_id)"\s*:\s*"?(\d{2,})\b/)?.[1];
+      if (!userId) continue;
+      const alreadyBlocked = /"(?:blocked_by_viewer|blocking)"\s*:\s*true\b/.test(record) &&
+        !/"(?:blocked_by_viewer|blocking)"\s*:\s*false\b/.test(record);
+      return { userId, alreadyBlocked };
+    }
+    return null;
   }
 
   function userFromSearchPayload(json, username) {
@@ -2027,11 +2011,7 @@
       if (!userId) continue;
       return {
         userId: String(userId),
-        alreadyBlocked: Boolean(
-          user.friendship_status?.blocking ||
-          user.blocking ||
-          user.blocked_by_viewer
-        ),
+        alreadyBlocked: confirmsBlock(user),
       };
     }
     return null;
@@ -2053,6 +2033,9 @@
           referrerPolicy: "strict-origin-when-cross-origin",
         });
         const parsed = await parseJsonSafe(response);
+        const hold = instagramHold(response, parsed.json);
+        if (hold) return hold;
+        if (!response.ok) continue;
         const found = userFromSearchPayload(parsed.json, username);
         if (found) {
           return result("ok", "Profil geladen", {
@@ -2078,8 +2061,9 @@
         },
         referrer: location.href,
       });
-      const html = await page.text();
-      const parsedUser = parseInstagramProfileHtml(html, username);
+      const hold = instagramHold(page);
+      if (hold) return hold;
+      const parsedUser = page.ok && parseInstagramProfileHtml(await page.text(), username);
       if (parsedUser) {
         return result("ok", "Profil geladen", {
           userId: parsedUser.userId,
@@ -2105,18 +2089,18 @@
     );
     const parsed = await parseJsonSafe(response);
 
+    const hold = instagramHold(response, parsed.json);
+    if (hold) return hold;
     if (looksLikeLoginResponse(response, parsed) || response.status === 401 || response.status === 403) {
       return result("login", "Instagram-Login erforderlich (HTTP " + response.status + ")");
     }
-    if (response.status === 404) return result("missing", "Account nicht gefunden");
-    if (isGenuineRateLimit(response)) {
-      return result(
-        "error",
-        "@" + username + ": Instagram HTTP 429 bei Profil-Lookup"
-      );
-    }
+    if (response.status === 404) return result("missing", "Instagram-Profilabfrage fehlgeschlagen (HTTP 404).");
+    if (!response.ok) return result("error", "Instagram-Profilabfrage fehlgeschlagen (HTTP " + response.status + ")");
 
     const user = parsed.json?.data?.user || parsed.json?.user;
+    if (user?.username && user.username.toLowerCase() !== username.toLowerCase()) {
+      return result("error", "Instagram hat ein anderes Profil geliefert");
+    }
     const userId = user?.id || user?.pk || user?.pk_id;
     if (!userId) {
       const apiMessage = String(parsed.json?.message || parsed.text || "").slice(0, 80);
@@ -2128,7 +2112,7 @@
 
     return result("ok", "Profil geladen", {
       userId: String(userId),
-      alreadyBlocked: Boolean(user.blocked_by_viewer || user.friendship_status?.blocking),
+      alreadyBlocked: confirmsBlock(user),
       wwwClaim: response.headers.get("x-ig-set-www-claim") || "",
     });
   }
@@ -2161,34 +2145,22 @@
     );
     const parsed = await parseJsonSafe(response);
 
+    const hold = instagramHold(response, parsed.json);
+    if (hold) return hold;
     if (looksLikeLoginResponse(response, parsed) || response.status === 401 || response.status === 403) {
       return result("login", "Instagram-Login erforderlich (HTTP " + response.status + ")");
     }
-    if (isGenuineRateLimit(response) || parsed.json?.message === "feedback_required") {
-      const verify = await instagramLookup(username);
-      if (verify.type === "ok" && verify.alreadyBlocked) {
-        return result("blocked", "@" + username + " blockiert");
-      }
-      const igMessage = String(parsed.json?.message || ("HTTP " + response.status));
-      // Account-level Instagram hold. Continuing burns the queue and extends the ban.
-      return result(
-        "feedbackRequired",
-        "@" + username + ": Instagram " + igMessage +
-          " — Job gestoppt. Mehrere Stunden warten, Instagram-Tab neu laden, dann Liste erneut starten."
-      );
+    if (parsed.json?.friendship_status?.blocking === false || parsed.json?.blocking === false) {
+      return result("error", "@" + username + ": Instagram meldet keine Blockierung");
+    }
+    if (response.ok && parsed.json?.status !== "fail" && confirmsBlock(parsed.json)) {
+      return result("blocked", "@" + username + " blockiert");
     }
 
-    const blocking = Boolean(
-      parsed.json?.friendship_status?.blocking ||
-        parsed.json?.blocking ||
-        parsed.json?.status === "ok"
-    );
-    if (response.ok && blocking) return result("blocked", "@" + username + " blockiert");
-
-    if (shouldVerifyBlock(response, parsed)) {
+    if (shouldVerifyBlock(response, parsed) || (response.ok && parsed.json?.status === "ok")) {
       const verify = await instagramLookup(username);
-      if (verify.type === "login") return verify;
-      if (verify.type === "ok" && verify.alreadyBlocked) {
+      if (["login", "rateLimited", "feedbackRequired"].includes(verify.type)) return verify;
+      if (verify.type === "ok" && verify.userId === String(userId) && verify.alreadyBlocked) {
         return result("blocked", "@" + username + " blockiert");
       }
       return result(
