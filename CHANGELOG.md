@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.12.9 (release candidate)
+
+- Retry the same Instagram account through the profile menu when the profile API returns HTTP 404. The rest of the queue continues in manual mode.
+- Count only confirmed Instagram blocks. Skip unavailable profiles promptly and keep skipped or unconfirmed accounts on the list for later.
+- Pause the queue when Instagram signals a rate limit. Restart it manually when the restriction has lifted.
+
 ## 2.12.8 (release candidate)
 
 - Keep blocking accounts when Firefox reports an unchanged login cookie late or as a single update.
