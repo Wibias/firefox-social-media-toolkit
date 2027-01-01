@@ -512,7 +512,6 @@ async function processQueue(platform) {
       // A user may have removed later entries while this request was in flight.
       job.queue = current.queue;
       // A profile API 404 ("missing") can still resolve in the Instagram tab.
-      // Retry the same queue entry through the menu before recording a result.
       if (
         outcome.type === "missing" &&
         job.platform === "instagram" &&

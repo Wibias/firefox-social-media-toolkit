@@ -461,12 +461,7 @@ function instagramTabBrowser(tabState, apiListener) {
       sendMessage: async (id, message) => {
         if (message.type === "instagram-api-action-v2") {
           events.api.push({ tabId: id, message });
-          if (apiListener) return apiListener(message);
-          return {
-            type: "feedbackRequired",
-            message:
-              "@" + message.username + ": Instagram feedback_required — Job gestoppt.",
-          };
+          return apiListener(message);
         }
         events.manual.push({ tabId: id, message });
         return { type: "blocked", message: "@" + message.username + " blockiert" };
