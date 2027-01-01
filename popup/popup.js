@@ -28,7 +28,7 @@ const FOOTER_COPY = {
 
 const FAST_MODE_HINT = {
   instagram:
-    "Mindestens ca. 3 s Pause. Bei Rate-Limits greift automatisch der manuelle Modus.",
+    "Mindestens ca. 3 s Pause. Bei Profilfehler 404 geht es manuell weiter. Bei einem Instagram-Limit bitte später neu starten.",
   x: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",
   tiktok: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",
   twitch: "Kürzere Pausen zwischen API-Calls. Bei Rate-Limits deaktivieren.",

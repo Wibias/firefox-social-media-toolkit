@@ -275,7 +275,7 @@ async function testContentBridgeDoesNotStallOnFeedbackRequired() {
   assert.notEqual(outcome.type, "error");
 }
 
-async function testFeedbackRequiredStillCountsAsBlockedWhenVerified() {
+async function testFeedbackRequiredStopsWithoutAnotherRequest() {
   const calls = [];
   const listener = await loadInstagramBridge(async (url) => {
     calls.push(String(url));
@@ -296,7 +296,36 @@ async function testFeedbackRequiredStillCountsAsBlockedWhenVerified() {
     userId: null,
   });
 
-  assert.equal(outcome.type, "blocked", outcome.message);
+  assert.equal(outcome.type, "feedbackRequired", outcome.message);
+  assert.equal(calls.length, 2);
+}
+
+async function testBlockResponse(payload, status, expected) {
+  const listener = await loadInstagramBridge(async url =>
+    url.includes("/block/") ? jsonResponse(payload, status) : profilePage("target", "123", false));
+  const outcome = await listener({ type: "instagram-api-action-v2", action: "block", username: "target" });
+  assert.equal(outcome.type, expected, JSON.stringify(payload));
+}
+
+async function testLookupStopsAtLimit() {
+  for (const limitAt of [1, 2, 4]) {
+    let calls = 0;
+    const listener = await loadInstagramBridge(async () =>
+      ++calls === limitAt ? jsonResponse({}, 429) : jsonResponse({ users: [] }));
+    const outcome = await listener({ type: "instagram-api-action-v2", action: "block", username: "target" });
+    assert.equal(outcome.type, "rateLimited");
+    assert.equal(calls, limitAt);
+  }
+}
+
+async function testNeighbourIsNotTheTarget() {
+  const listener = await loadInstagramBridge(async url => {
+    if (url === "/target/") return new Response('{"username":"target"},{"username":"other","id":"456","blocking":true}');
+    if (url.includes("/block/")) return jsonResponse({ blocking: true });
+    return jsonResponse({ users: [] });
+  });
+  const outcome = await listener({ type: "instagram-api-action-v2", action: "block", username: "target" });
+  assert.equal(outcome.type, "error");
 }
 
 async function testLookupUsesEscapedProfileHtml() {
@@ -396,7 +425,7 @@ async function advance(clock, ms) {
   await flush();
 }
 
-function instagramTabBrowser(tabState) {
+function instagramTabBrowser(tabState, apiListener) {
   const events = { api: [], manual: [], updated: [], created: [], injected: [] };
   const status = () => tabState.status || "complete";
   const binding = { cookieStoreId: "firefox-default", windowId: 1 };
@@ -432,11 +461,7 @@ function instagramTabBrowser(tabState) {
       sendMessage: async (id, message) => {
         if (message.type === "instagram-api-action-v2") {
           events.api.push({ tabId: id, message });
-          return {
-            type: "feedbackRequired",
-            message:
-              "@" + message.username + ": Instagram feedback_required — Job gestoppt.",
-          };
+          return apiListener(message);
         }
         events.manual.push({ tabId: id, message });
         return { type: "blocked", message: "@" + message.username + " blockiert" };
@@ -496,6 +521,24 @@ async function testManualPathOpensProfileAndClicksMenu() {
   assert.equal(events.updated.length, 0, "an existing browsing tab must not be navigated");
 }
 
+async function testManualRateLimitOverridesVisibleSuccess() {
+  const { browser } = instagramTabBrowser({ url: "https://www.instagram.com/" });
+  let handler;
+  browser.webRequest = { onHeadersReceived: {
+    addListener(fn) { handler = fn; },
+    removeListener(fn) { assert.equal(handler, fn); handler = null; },
+  }};
+  browser.tabs.sendMessage = async tabId => {
+    handler?.({ tabId, statusCode: 429 });
+    return { type: "blocked" };
+  };
+  const context = blockApiContext(browser, makeClock());
+  load(`${root}/lib/block-api.js`, context);
+  const outcome = await context.SocialMediaBlockApi.blockInstagramUserManual("target");
+  assert.equal(outcome.type, "rateLimited");
+  assert.equal(handler, null);
+}
+
 async function testManualPathCreatesInstagramTabWhenNoneIsOpen() {
   const tabState = { url: "", status: "loading" };
   const { browser, events } = instagramTabBrowser(tabState);
@@ -512,10 +555,10 @@ async function testManualPathCreatesInstagramTabWhenNoneIsOpen() {
   assert.equal(events.updated.length, 0, "a fresh tab already sits on the profile URL");
 }
 
-async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
+async function testBackgroundSwitchesToManual(apiListener) {
   const clock = makeClock();
   const tabState = { url: "https://www.instagram.com/" };
-  const { browser, events } = instagramTabBrowser(tabState);
+  const { browser, events } = instagramTabBrowser(tabState, apiListener);
   const store = {};
   store["smb-job:instagram"] = {
     platform: "instagram",
@@ -571,9 +614,10 @@ async function testBackgroundSwitchesToManualAfterFeedbackRequired() {
 
   await flush();
   assert.equal(events.api.length, 1, "first attempt must use the session API");
-  assert.equal(store["smb-job:instagram"].status, "running", "job must not stop on feedback_required");
+  assert.equal(store["smb-job:instagram"].status, "running");
   assert.equal(store["smb-job:instagram"].mode, "manual", "job must switch to the manual path");
   assert.match(store["smb-job:instagram"].lastMessage, /manuellen Modus/i);
+  assert.equal(store["smb-job:instagram"].stats.total, 0);
 
   await advance(clock, 600);
   assert.equal(events.manual.length, 1, "alpha must be retried through the profile menu");
@@ -599,10 +643,19 @@ await testContentBridgeBlocksInTabContext();
 await testContentBridgeTreatsRedirectAsSuccessAfterRecheck();
 await testContentBridgeDoesNotTreatOpaqueAsRateLimit();
 await testContentBridgeDoesNotStallOnFeedbackRequired();
-await testFeedbackRequiredStillCountsAsBlockedWhenVerified();
+await testBlockResponse({ status: "ok", friendship_status: { blocking: false } }, 200, "error");
+await testBlockResponse({ status: "ok" }, 200, "error");
+await testBlockResponse({ message: "Too many requests" }, 429, "rateLimited");
+await testFeedbackRequiredStopsWithoutAnotherRequest();
+await testLookupStopsAtLimit();
+await testNeighbourIsNotTheTarget();
 await testLookupUsesEscapedProfileHtml();
 await testLookupFallsBackToSearchWhenProfileApiIsBlocked();
 await testManualPathOpensProfileAndClicksMenu();
+await testManualRateLimitOverridesVisibleSuccess();
 await testManualPathCreatesInstagramTabWhenNoneIsOpen();
-await testBackgroundSwitchesToManualAfterFeedbackRequired();
+await testBackgroundSwitchesToManual(await loadInstagramBridge(async (url) => {
+  if (url.includes("web_profile_info")) return jsonResponse({}, 404);
+  return jsonResponse({ users: [] }, 200);
+}));
 console.log("Instagram block regression: PASS");
